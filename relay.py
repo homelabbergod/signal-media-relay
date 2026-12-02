@@ -27,7 +27,7 @@ Python standard library only, no dependencies.
 
 from __future__ import annotations
 
-__version__ = "0.11.0"
+__version__ = "0.11.1"
 
 import base64
 import binascii
@@ -323,6 +323,7 @@ MESSAGES: dict[str, dict[str, str]] = {
         "duration_min": "{n} min",
         "duration_s": "{n} s",
         "retry_waiting": "⏳ {label} is already waiting – I'll tell you once it worked.",
+        "retry_too_many": "⛔ You already have {limit} requests waiting – please wait until they are through.",
         "retry_full": "⚠️ Too many requests are waiting already – please try “!request <title>” again later.",
         "retry_offer_expired": "⌛ The choice has expired – please send “!request <title>” again.",
         "retry_done": ("✅ **Requested:** {label}\n{arr} works again and downloads the best release of the "
@@ -479,6 +480,7 @@ MESSAGES: dict[str, dict[str, str]] = {
         "duration_min": "{n} Min.",
         "duration_s": "{n} Sek.",
         "retry_waiting": "⏳ {label} wartet schon – ich melde mich, sobald es geklappt hat.",
+        "retry_too_many": "⛔ Bei dir warten schon {limit} Anfragen – bitte warte, bis sie durch sind.",
         "retry_full": "⚠️ Es warten schon zu viele Anfragen – bitte später nochmal „!request <Titel>“.",
         "retry_offer_expired": "⌛ Die Auswahl ist abgelaufen – bitte nochmal „!request <Titel>“.",
         "retry_done": ("✅ **Angefordert:** {label}\n{arr} funktioniert wieder und lädt das beste Release laut "
@@ -2421,6 +2423,10 @@ class RequestService:
             self._reply(cmd, t("retry_cancelled", label=offer.label))
         elif any(j.cmd.sender == cmd.sender and j.key == offer.key for j in self._waiting):
             self._reply(cmd, t("retry_waiting", label=offer.label))
+        elif (REQUEST_LIMIT_PER_DAY > 0 and not self._is_admin(cmd)
+              and sum(j.cmd.sender == cmd.sender for j in self._waiting) >= REQUEST_LIMIT_PER_DAY):
+            # one person must not fill the shared waiting list (searches don't count towards the limit yet)
+            self._reply(cmd, t("retry_too_many", limit=REQUEST_LIMIT_PER_DAY))
         elif len(self._waiting) >= MAX_RETRY_REQUESTS:
             self._reply(cmd, t("retry_full"))
         elif offer.cand is None or not self._limit_reached(cmd, offer.cand.key):
@@ -2469,6 +2475,11 @@ class RequestService:
         if job.cand is None and not self._retry_search(job):
             return
         cand = job.cand
+        # Checked again here: waiting titles only count towards the limit once they are added, so
+        # someone could otherwise queue more titles during an outage than the limit allows
+        if self._limit_reached(job.cmd, cand.key):
+            log.info("Waiting request dropped, daily limit reached: %s", cand.label())
+            return
         if self._retry_add(job):
             self._reply(job.cmd, t("movie_available", label=cand.label()))
             return
@@ -2505,9 +2516,7 @@ class RequestService:
                 return False
             elif numbers:
                 seasons = set(numbers)
-        if self._limit_reached(job.cmd, cand.key):
-            return False
-        job.cand, job.seasons = cand, seasons
+        job.cand, job.seasons = cand, seasons   # the daily limit is checked in _attempt
         return True
 
     @staticmethod
@@ -3121,7 +3130,7 @@ class Handler(BaseHTTPRequestHandler):
         raw = self.rfile.read(length)
         try:
             data = _parse_body(raw, self.headers.get("Content-Type") or "")
-        except (ValueError, UnicodeDecodeError) as exc:
+        except (ValueError, UnicodeDecodeError, RecursionError) as exc:   # RecursionError: nested too deep
             # log the start of the body (cleaned/shortened) – e.g. to spot a broken Jellyfin template
             log.warning("Invalid body on %s (%s, Content-Type %r): %s", path, exc,
                         self.headers.get("Content-Type"), _clean(raw[:200].decode("utf-8", "replace"), 200))

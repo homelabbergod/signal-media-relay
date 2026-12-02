@@ -1,6 +1,6 @@
 # Signal Media Relay
 
-**Version 0.11.0** · [Changelog](CHANGELOG.md) · [Releases](https://github.com/homelabbergod/signal-media-relay/releases) · [Source on GitHub](https://github.com/homelabbergod/signal-media-relay) · Docker image: [`homelabbergod/signal-media-relay`](https://hub.docker.com/r/homelabbergod/signal-media-relay)
+**Version 0.11.1** · [Changelog](CHANGELOG.md) · [Releases](https://github.com/homelabbergod/signal-media-relay/releases) · [Source on GitHub](https://github.com/homelabbergod/signal-media-relay) · Docker image: [`homelabbergod/signal-media-relay`](https://hub.docker.com/r/homelabbergod/signal-media-relay)
 
 Announces new movies and episodes from **Sonarr/Radarr** (or **Jellyfin**) in a **Signal group**. Group members can request movies and shows right from the chat.
 
@@ -115,6 +115,7 @@ Bot:  ⬇️ Downloading: Example.Show.S02.1080p.WEB-DL-GRP
   - **The add failed:** once it works, the title is added monitored with a search. Radarr/Sonarr then download the best release of the quality profile on their own, and the bot tells the requester.
   - **The search failed:** once it works, the bot searches again. A single clear match (a movie, or a show with `s2`) is requested right away as above. Otherwise the requester gets the result list or the season question, then the usual flow follows. Nothing found: the bot says so.
   - Errors that won't go away by waiting (wrong API key, validation errors) are reported without the choice. Waiting requests only live in memory: a restart cancels them, and the bot says so.
+  - The daily limit still applies: it is checked again right before a waiting title is added, and each person can have at most `REQUEST_LIMIT_PER_DAY` requests waiting (admins: no limit).
 
 | Command | What it does |
 |---|---|

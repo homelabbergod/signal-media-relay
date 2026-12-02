@@ -168,6 +168,13 @@ RADARR_LOOKUP = {
     "give up movie": [{"title": "Give Up Movie", "year": 2020, "tmdbId": 8049}],
     "stop movie": [{"title": "Stop Movie", "year": 2021, "tmdbId": 8050}],
     "expired choice": [{"title": "Expired Choice", "year": 2022, "tmdbId": 8051}],
+    # daily limit / per-person cap for waiting requests
+    "limit grab": [{"title": "Limit Grab", "year": 2010, "tmdbId": 8060}],
+    "limit wait a": [{"title": "Limit Wait A", "year": 2010, "tmdbId": 8061}],
+    "limit wait b": [{"title": "Limit Wait B", "year": 2010, "tmdbId": 8062}],
+    "cap a": [{"title": "Cap A", "year": 2010, "tmdbId": 8063}],
+    "cap b": [{"title": "Cap B", "year": 2010, "tmdbId": 8064}],
+    "cap c": [{"title": "Cap C", "year": 2010, "tmdbId": 8065}],
     # the search itself fails (LOOKUP_FAIL decides per term)
     "lost movie": [{"title": "Lost Movie", "year": 2018, "tmdbId": 8030}],
     "twin lost": [{"title": "Twin Lost", "year": 2001, "tmdbId": 8031},
@@ -212,7 +219,9 @@ outage = {"on": True}
 # late / latefile (Radarr times out, but the movie lands in the library anyway – without / with a file)
 ADD_FAIL: dict[int, str] = {8040: "generic", 8041: "timeout", 8042: "drop", 8043: "invalid", 8044: "forbidden",
                             8045: "late", 8046: "latefile", 8047: "metadata", 8048: "metadata", 8049: "metadata",
-                            8050: "metadata", 8051: "metadata", 9032: "metadata"}
+                            8050: "metadata", 8051: "metadata", 9032: "metadata",
+                            8061: "metadata", 8062: "metadata", 8063: "metadata", 8064: "metadata",
+                            8065: "metadata"}
 LOOKUP_FAIL: dict[tuple[str, str], str] = {
     ("radarr", "lost movie"): "metadata", ("radarr", "slow search"): "timeout",
     ("radarr", "gone search"): "drop", ("radarr", "denied search"): "forbidden",
@@ -959,6 +968,42 @@ def main() -> int:
         check("show: add fails, retry -> exactly the chosen season monitored, with search",
               r and len(show) == 1 and show[0]["addOptions"]["searchForMissingEpisodes"] is True
               and [x["seasonNumber"] for x in show[0]["seasons"] if x["monitored"]] == [2])
+
+        # ================= the daily limit can't be bypassed via the waiting list =================
+        xen = who(30, "Xen")                                 # limit 2; spam brake 6 commands per minute
+        say("!request Limit Grab", **xen)
+        expect_reply("Releases for 🎬 Limit Grab", timeout=15)
+        say("!grab 1", **xen)
+        expect_reply("Downloading")                          # 1 of 2 used
+        for title in ("Limit Wait A", "Limit Wait B"):
+            say(f"!request {title}", **xen)
+            expect_reply("metadata server", timeout=15)
+            say("!request 1", **xen)
+            expect_reply(f"I'll try to request 🎬 {title}")
+        ADD_FAIL.pop(8061)
+        ADD_FAIL.pop(8062)
+        r_a = expect_reply("**Requested:** 🎬 Limit Wait A", timeout=15)
+        r_b = expect_reply("limit 2", timeout=15)
+        check("waiting requests: limit checked again before adding -> 2nd waiting title refused, not added",
+              r_a and r_b and any(b.get("tmdbId") == 8061 for _, b in added)
+              and not any(b.get("tmdbId") == 8062 for _, b in added))
+
+        yva = who(31, "Yva")
+        for title in ("Cap A", "Cap B"):
+            say(f"!request {title}", **yva)
+            expect_reply("metadata server", timeout=15)
+            say("!request 1", **yva)
+            expect_reply(f"I'll try to request 🎬 {title}")
+        say("!request Cap C", **yva)
+        expect_reply("metadata server", timeout=15)
+        say("!request 1", **yva)
+        check("one person can't fill the waiting list: at most REQUEST_LIMIT_PER_DAY (2) waiting",
+              expect_reply("You already have 2 requests waiting") is not None)
+        ADD_FAIL.pop(8063)
+        ADD_FAIL.pop(8064)
+        expect_reply("**Requested:** 🎬 Cap", timeout=15)
+        expect_reply("**Requested:** 🎬 Cap", timeout=15)
+        check("... the capped title is never added", not any(b.get("tmdbId") == 8065 for _, b in added))
 
         # ================= every error case: the search fails =================
         say("!request film Lost Movie", **who(20, "Lu"))

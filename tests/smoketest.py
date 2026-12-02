@@ -202,6 +202,9 @@ def main() -> int:
         check("X-Relay-Token header (Jellyfin) -> 200", post("/radarr", {"eventType": "Test"}, auth) == 200)
         check("?token= query -> 200", post("/jellyfin", {"NotificationType": "Test"}, query=f"?token={TOKEN}") == 200)
         check("non-object JSON -> 400", post("/sonarr", "x", auth) == 400)
+        check("deeply nested JSON -> 400 (no unhandled RecursionError)",
+              post("/sonarr", b"[" * 100000, auth) == 400)
+        check("... and the relay keeps working", urllib.request.urlopen(f"http://127.0.0.1:{relay_port}/health", timeout=5).status == 200)
         check("wrong field types -> handled, no 500",
               post("/sonarr", {"eventType": "Download", "series": "x", "episodes": "y"}, auth) == 200)
 

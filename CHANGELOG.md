@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.11.1
+
+### Fixed
+- **Daily limit could be bypassed during an outage.** Titles waiting for Radarr/Sonarr (`!request 1`) only counted towards `REQUEST_LIMIT_PER_DAY` once they were added. During an outage a member could therefore queue more titles than the limit allows, and all of them were downloaded once Radarr/Sonarr worked again. The limit is now checked again right before a waiting title is added; if it is reached, the requester is told and the title is not added.
+- **One person could fill the shared waiting list** (50 entries), so nobody else could queue a request. Each person can now have at most `REQUEST_LIMIT_PER_DAY` requests waiting; admins have no limit.
+- **Deeply nested JSON in a webhook** raised an unhandled error and dropped the connection instead of answering `400`. Only someone with the `RELAY_TOKEN` could send it; the relay kept running either way.
+
 ## 0.11.0
 
 ### Added
