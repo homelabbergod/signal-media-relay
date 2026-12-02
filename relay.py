@@ -27,7 +27,7 @@ Python standard library only, no dependencies.
 
 from __future__ import annotations
 
-__version__ = "0.10.2"
+__version__ = "0.11.0"
 
 import base64
 import binascii
@@ -148,7 +148,11 @@ REQUEST_MAX_AGE_SECONDS = 3600      # ignore older commands (e.g. delivered late
 # how long a result/release list is valid; an unpicked release list then removes the title again
 SELECTION_TTL_SECONDS = max(_env_int("SELECTION_TTL_SECONDS", 600), 2)
 SELECTION_CHECK_SECONDS = max(1, min(15, SELECTION_TTL_SECONDS // 4))
-MAX_RELEASES_KEPT = 200             # releases kept per list for "!more" (indexers can return hundreds)   # how often expired release lists are checked
+MAX_RELEASES_KEPT = 200             # releases kept per list for "!more" (indexers can return hundreds)
+# Radarr/Sonarr (or their metadata server) down while adding: "!request 1" retries the request in the background
+REQUEST_RETRY_INTERVAL = _env_int("REQUEST_RETRY_INTERVAL", 300)   # seconds between attempts
+REQUEST_RETRY_WINDOW = _env_int("REQUEST_RETRY_WINDOW", 86400)     # give up after this many seconds
+MAX_RETRY_REQUESTS = 50
 COMMANDS_PER_MINUTE = _env_int("REQUEST_COMMANDS_PER_MINUTE", 6)   # spam brake per person
 # Signal unreachable: failed messages go to a "retry later" list instead of being dropped
 SIGNAL_RETRY_INTERVAL = _env_int("SIGNAL_RETRY_INTERVAL", 60)      # seconds between retries
@@ -296,6 +300,38 @@ MESSAGES: dict[str, dict[str, str]] = {
         "arr_forbidden": "⚠️ {arr} denies access (wrong API key?) – please tell an admin.",
         "arr_error": "⚠️ {arr} reports an error: {reason}",
         "arr_unreachable": "⚠️ {arr} is not reachable right now. Please try again later.",
+        "arr_metadata_down": ("⚠️ {arr} can't load the title data right now – {arr}'s metadata server (Servarr) "
+                              "isn't answering. That's an outage at the {arr} project, not on our side."),
+        "arr_timeout": ("⚠️ {arr} isn't answering in time – usually its metadata server (Servarr) "
+                        "has an outage then."),
+        # Radarr/Sonarr down while adding: retry later?
+        "retry_choice": ("\n\n0. Cancel the request\n"
+                         "1. Request it automatically as soon as {arr} works again – {arr} then downloads "
+                         "the best release of the quality profile by itself"),
+        "retry_cancelled": "👍 Okay, the request for {label} is cancelled.",
+        "retry_queued": ("⏳ Got it: I'll try to request {label} every {every} (for up to {duration}) "
+                         "and tell you here once it worked."),
+        "search_retry_choice": ("\n\n0. Cancel the request\n"
+                                "1. Search again automatically as soon as {arr} works again – a clear match is "
+                                "requested right away ({arr} then downloads the best release of the quality "
+                                "profile by itself), otherwise you get the list"),
+        "search_queued": ("⏳ Got it: I'll search for {label} again every {every} (for up to {duration}) "
+                          "and tell you here."),
+        "search_back": "✅ {arr} works again.",
+        "query_label": "“{query}”",
+        "duration_h": "{n} h",
+        "duration_min": "{n} min",
+        "duration_s": "{n} s",
+        "retry_waiting": "⏳ {label} is already waiting – I'll tell you once it worked.",
+        "retry_full": "⚠️ Too many requests are waiting already – please try “!request <title>” again later.",
+        "retry_offer_expired": "⌛ The choice has expired – please send “!request <title>” again.",
+        "retry_done": ("✅ **Requested:** {label}\n{arr} works again and downloads the best release of the "
+                       "quality profile as soon as one is available – it will be announced {where}.{hint}"),
+        "retry_failed": "⚠️ {label} couldn't be requested after all:",
+        "retry_gave_up": ("⌛ {arr} didn't work for {duration} – the request for {label} is cancelled. "
+                          "Please try “!request <title>” again later."),
+        "retry_restart": ("🔄 The bot is restarting – the waiting request for {label} is cancelled. "
+                          "Please send “!request <title>” again afterwards."),
         "arr_too_much": "⚠️ {arr} returned too much data.",
         "arr_unexpected": "⚠️ {arr} answered unexpectedly – please tell an admin.",
         "arr_misconfigured": "⚠️ {arr} is not set up correctly – please tell an admin.",
@@ -421,6 +457,37 @@ MESSAGES: dict[str, dict[str, str]] = {
         "arr_forbidden": "⚠️ {arr} verweigert den Zugriff (API-Key falsch?) – bitte Admin Bescheid geben.",
         "arr_error": "⚠️ {arr} meldet einen Fehler: {reason}",
         "arr_unreachable": "⚠️ {arr} ist gerade nicht erreichbar. Bitte später nochmal versuchen.",
+        "arr_metadata_down": ("⚠️ {arr} kann die Titeldaten gerade nicht laden – der Metadaten-Server von {arr} "
+                              "(Servarr) antwortet nicht. Das ist eine Störung beim {arr}-Projekt, nicht bei uns."),
+        "arr_timeout": ("⚠️ {arr} antwortet nicht rechtzeitig – meist ist dann sein Metadaten-Server (Servarr) "
+                        "gestört."),
+        "retry_choice": ("\n\n0. Anfrage abbrechen\n"
+                         "1. Automatisch anfordern, sobald {arr} wieder funktioniert – {arr} lädt dann selbst "
+                         "das beste Release laut Qualitätsprofil"),
+        "retry_cancelled": "👍 Okay, die Anfrage für {label} ist abgebrochen.",
+        "retry_queued": ("⏳ Alles klar: Ich versuche alle {every} (bis zu {duration}), {label} anzufordern, "
+                         "und melde mich hier, sobald es geklappt hat."),
+        "search_retry_choice": ("\n\n0. Anfrage abbrechen\n"
+                                "1. Automatisch neu suchen, sobald {arr} wieder funktioniert – ein eindeutiger "
+                                "Treffer wird gleich angefordert ({arr} lädt dann selbst das beste Release laut "
+                                "Qualitätsprofil), sonst bekommst du die Trefferliste"),
+        "search_queued": ("⏳ Alles klar: Ich suche alle {every} (bis zu {duration}) erneut nach {label} "
+                          "und melde mich hier."),
+        "search_back": "✅ {arr} funktioniert wieder.",
+        "query_label": "„{query}“",
+        "duration_h": "{n} Std.",
+        "duration_min": "{n} Min.",
+        "duration_s": "{n} Sek.",
+        "retry_waiting": "⏳ {label} wartet schon – ich melde mich, sobald es geklappt hat.",
+        "retry_full": "⚠️ Es warten schon zu viele Anfragen – bitte später nochmal „!request <Titel>“.",
+        "retry_offer_expired": "⌛ Die Auswahl ist abgelaufen – bitte nochmal „!request <Titel>“.",
+        "retry_done": ("✅ **Angefordert:** {label}\n{arr} funktioniert wieder und lädt das beste Release laut "
+                       "Qualitätsprofil, sobald eins verfügbar ist – es wird {where} angekündigt.{hint}"),
+        "retry_failed": "⚠️ {label} konnte doch nicht angefordert werden:",
+        "retry_gave_up": ("⌛ {arr} hat {duration} lang nicht funktioniert – die Anfrage für {label} ist "
+                          "abgebrochen. Bitte später nochmal „!request <Titel>“."),
+        "retry_restart": ("🔄 Der Bot startet neu – die wartende Anfrage für {label} ist abgebrochen. "
+                          "Bitte danach nochmal „!request <Titel>“."),
         "arr_too_much": "⚠️ {arr} hat zu viele Daten geliefert.",
         "arr_unexpected": "⚠️ {arr} antwortet unerwartet – bitte Admin Bescheid geben.",
         "arr_misconfigured": "⚠️ {arr} ist nicht richtig eingerichtet – bitte Admin Bescheid geben.",
@@ -432,6 +499,15 @@ def t(key: str, **values) -> str:
     """Bot text in BOT_LANGUAGE (falls back to English)."""
     template = MESSAGES.get(BOT_LANGUAGE, {}).get(key) or MESSAGES["en"][key]
     return template.format(**values) if values else template
+
+
+def _fmt_duration(seconds: int) -> str:
+    """300 -> '5 min', 86400 -> '24 h' (in BOT_LANGUAGE)."""
+    if seconds >= 3600:
+        return t("duration_h", n=round(seconds / 3600))
+    if seconds >= 60:
+        return t("duration_min", n=round(seconds / 60))
+    return t("duration_s", n=seconds)
 
 
 def _fmt_date(iso_date: str) -> str:
@@ -1314,11 +1390,13 @@ class WebSocketClient:
 
 
 class ArrError(Exception):
-    def __init__(self, user_msg: str, *, status: int = 0, errors: list[tuple[str, str]] | None = None) -> None:
+    def __init__(self, user_msg: str, *, status: int = 0, errors: list[tuple[str, str]] | None = None,
+                 retryable: bool = False) -> None:
         super().__init__(user_msg)
         self.user_msg = user_msg
         self.status = status
         self.errors = errors or []
+        self.retryable = retryable   # Radarr/Sonarr or their metadata server down: worth trying again later
 
     @property
     def already_exists(self) -> bool:
@@ -1336,6 +1414,10 @@ def _arr_errors(detail: str) -> list[tuple[str, str]]:
     return [(str(e.get("errorCode") or ""), str(e.get("errorMessage") or e.get("message") or ""))
             for e in _list(data) if isinstance(e, dict)]
 
+
+# Radarr/Sonarr could not reach their metadata server (SkyHook / Servarr, often behind Cloudflare: 52x)
+_METADATA_DOWN = re.compile(r"timed out|skyhook|radarrapi|servarr|radarr\.video|sonarr\.tv|"
+                            r"unable to communicate|error code: 52\d", re.IGNORECASE)
 
 _ARR_OPENER = _build_opener(redirects=False)
 
@@ -1371,11 +1453,18 @@ class ArrClient:
             if exc.code in (401, 403):
                 raise ArrError(t("arr_forbidden", arr=self.name), status=exc.code)
             errors = _arr_errors(detail)
+            if exc.code >= 500 and _METADATA_DOWN.search(detail):
+                raise ArrError(t("arr_metadata_down", arr=self.name), status=exc.code, errors=errors, retryable=True)
             reason = _clean(errors[0][1], 200) if errors and errors[0][1] else f"HTTP {exc.code}"
-            raise ArrError(t("arr_error", arr=self.name, reason=_plain(reason)), status=exc.code, errors=errors)
+            raise ArrError(t("arr_error", arr=self.name, reason=_plain(reason)), status=exc.code, errors=errors,
+                           retryable=exc.code >= 500)
         except (urllib.error.URLError, OSError) as exc:
+            if isinstance(exc, TimeoutError) or isinstance(getattr(exc, "reason", None), TimeoutError):
+                # Radarr/Sonarr itself answers – it is waiting for its metadata server (the usual cause)
+                log.warning("%s %s %s: no answer within %s s", self.name, method, path.split("?")[0], timeout)
+                raise ArrError(t("arr_timeout", arr=self.name), retryable=True)
             log.warning("%s not reachable (%s): %s", self.name, self.url, exc)
-            raise ArrError(t("arr_unreachable", arr=self.name))
+            raise ArrError(t("arr_unreachable", arr=self.name), retryable=True)
         if len(raw) > MAX_ARR_RESPONSE_BYTES:
             raise ArrError(t("arr_too_much", arr=self.name))
         try:
@@ -1459,6 +1548,16 @@ class ArrClient:
 
     def movie(self, movie_id: int) -> dict:
         return _dict(self.call("GET", f"/movie/{movie_id}"))
+
+    def find(self, item: dict) -> dict | None:
+        """The library entry for a lookup result (by TMDB/TVDB ID), or None."""
+        key = "tmdbId" if self.kind == "radarr" else "tvdbId"
+        wanted = _to_int(item.get(key))
+        if not wanted:
+            return None
+        path = f"/movie?tmdbId={wanted}" if self.kind == "radarr" else f"/series?tvdbId={wanted}"
+        return next((e for e in _list(self.call("GET", path)) if isinstance(e, dict) and _to_int(e.get(key)) == wanted),
+                    None)
 
     def monitor_movie(self, movie_id: int) -> None:
         """Monitor and search an existing, unmonitored movie again (tested with Radarr)."""
@@ -1649,6 +1748,50 @@ class Selection:
     expires: float = 0.0
 
 
+@dataclass(eq=False)
+class WaitingRequest:
+    """A request that failed because Radarr/Sonarr (or their metadata server) was down and that the user
+    wants retried ("!request 1"). Either the add failed (cand set) or already the search (cand None: search
+    `query` again). The title is added monitored with a search, so Radarr/Sonarr grab the best release of the
+    quality profile by themselves – there is nobody left to pick from a list."""
+    cmd: Command
+    cand: Candidate | None
+    seasons: set[int] | None = None   # shows: seasons to monitor (None = SONARR_MONITOR); movies: None
+    query: str = ""                   # search jobs: the "!request" text (kind word included, season not)
+    season: int | None = None         # search jobs: season given as "s2"
+    arrs: str = ""                    # search jobs: who failed, for the texts ("Radarr", "Radarr/Sonarr")
+    next_try: float = 0.0
+    give_up: float = 0.0
+
+    @property
+    def label(self) -> str:
+        if self.cand:
+            return self.cand.label()
+        first, _, rest = self.query.partition(" ")
+        query = rest.strip() if first.lower() in _KIND_WORDS and rest.strip() else self.query
+        return t("query_label", query=_plain(query))
+
+    @property
+    def key(self) -> str:
+        return self.cand.key if self.cand else "search:" + _norm(self.query)
+
+    @property
+    def arr(self) -> str:
+        return self.cand.client.name if self.cand else self.arrs
+
+
+@dataclass
+class SearchResult:
+    query: str
+    title: str
+    year: int | None
+    clients: list
+    candidates: list = field(default_factory=list)
+    exact: list = field(default_factory=list)
+    notes: list = field(default_factory=list)      # error texts of Radarr/Sonarr that failed
+    down: list = field(default_factory=list)       # names of those that failed with a retryable error
+
+
 _COMMANDS = ("!request", "!releases", "!release", "!grab", "!more", "!mehr", "!help", "!hilfe", "!id")
 # Every selection list of the bot contains this hint (both languages)
 _LIST_HINT = re.compile(r"[„“\"](!request|!releases|!grab) <(?:Nr|no\.)>")
@@ -1742,6 +1885,8 @@ class RequestService:
         self._last_title: dict[str, tuple[float, Candidate]] = {}                 # for "!releases" without title
         self._season_lists: dict[str, tuple[float, Candidate, list[int]]] = {}    # season question for shows
         self._release_lists: dict[str, Selection] = {}                           # for "!grab <no.>"
+        self._retry_offers: dict[str, tuple[float, WaitingRequest]] = {}         # "0 = cancel, 1 = retry"
+        self._waiting: list[WaitingRequest] = []                                 # retried in the background
         self._members: tuple[float, frozenset[str]] = (0.0, frozenset())
         # _throttle runs on the receiver thread, _prune on the worker thread – they share these dicts
         self._state_lock = threading.Lock()
@@ -1894,7 +2039,7 @@ class RequestService:
         """Clean up expired selection lists and old counters (otherwise memory slowly grows)."""
         now = time.time()
         # one hour of grace, so "list expired" can still be reported
-        for store in (self._pending, self._last_title, self._season_lists):
+        for store in (self._pending, self._last_title, self._season_lists, self._retry_offers):
             for key in [k for k, v in store.items() if v[0] < now - 3600]:
                 del store[key]
         self._expire_selections()
@@ -1909,7 +2054,7 @@ class RequestService:
     def _worker_loop(self) -> None:
         while True:
             try:
-                cmd = self._commands.get(timeout=SELECTION_CHECK_SECONDS)
+                cmd = self._commands.get(timeout=min(SELECTION_CHECK_SECONDS, REQUEST_RETRY_INTERVAL))
             except queue.Empty:
                 cmd = None
             with self._busy:
@@ -1920,6 +2065,10 @@ class RequestService:
                         self._expire_selections()
                     except Exception:  # noqa: BLE001
                         log.exception("Error while expiring release lists")
+                    try:
+                        self._run_waiting()
+                    except Exception:  # noqa: BLE001
+                        log.exception("Error while retrying waiting requests")
                     continue
                 try:
                     self._prune()
@@ -1943,6 +2092,9 @@ class RequestService:
                     log.warning("Shutdown: no time left to clean up %d open release list(s)", len(self._release_lists))
                     break
                 self._expire(sel, "pick_restart")
+            for job in self._waiting:   # only kept in memory – tell the requesters instead of silently forgetting
+                self._reply(job.cmd, t("retry_restart", label=job.label))
+            self._waiting.clear()
         finally:
             if locked:
                 self._busy.release()
@@ -2004,15 +2156,17 @@ class RequestService:
         elif word == "!id":
             self._cmd_id(cmd)
         elif word == "!request":
-            if args.isdigit() and self._season_choice(cmd, int(args)):
+            if args.isdigit() and (self._season_choice(cmd, int(args)) or self._retry_choice(cmd, int(args))):
                 return
             if not args.isdigit():
                 self._season_lists.pop(cmd.sender, None)   # new search: the old season question no longer applies
+                self._retry_offers.pop(cmd.sender, None)
             season = None
             match = _SEASON_SUFFIX.search(" " + args)
             if match:
                 season, args = int(match.group(1)), (" " + args)[:match.start()].strip()
-            cand = self._resolve(cmd, args, "!request", f" s{season}" if season is not None else "")
+            cand = self._resolve(cmd, args, "!request", f" s{season}" if season is not None else "",
+                                 offer_retry=True, season=season)
             if cand:
                 self._add(cmd, cand, season)
         elif word == "!releases":
@@ -2037,8 +2191,10 @@ class RequestService:
         self.relay.send("\n".join(lines), recipient=cmd.number or cmd.uuid)
 
     # -- Finding titles -------------------------------------------------------------- #
-    def _resolve(self, cmd: Command, args: str, action: str, hint: str = "") -> Candidate | None:
-        """Determine a title by list number or search. Several matches: send a list, return None."""
+    def _resolve(self, cmd: Command, args: str, action: str, hint: str = "", *, offer_retry: bool = False,
+                 season: int | None = None) -> Candidate | None:
+        """Determine a title by list number or search. Several matches: send a list, return None.
+        offer_retry (!request): the search failed because Radarr/Sonarr is down -> offer to search again later."""
         if args.isdigit():
             choice = int(args)
             expires, options = self._pending.get(cmd.sender, (0.0, []))
@@ -2050,6 +2206,23 @@ class RequestService:
                 self._pending.pop(cmd.sender, None)
                 return options[choice - 1]
 
+        found = self._search(cmd, args, action)
+        if found is None:
+            return None
+        if not found.candidates:
+            if offer_retry and found.down:
+                self._offer_retry(WaitingRequest(cmd, None, query=args, season=season, arrs="/".join(found.down)),
+                                  "\n".join(found.notes), "search_retry_choice")
+                return None
+            self._nothing_found(cmd, found)
+            return None
+        if len(found.exact) == 1 and not found.notes:
+            return found.exact[0]
+        self._show_results(cmd, found, action, hint)
+        return None
+
+    def _search(self, cmd: Command, args: str, action: str) -> SearchResult | None:
+        """Search Radarr and/or Sonarr ("film"/"serie" first = only one of them). None = already answered."""
         query, wanted = args, None
         first, _, rest = args.partition(" ")
         if first.lower() in _KIND_WORDS and rest.strip():
@@ -2068,43 +2241,44 @@ class RequestService:
         if match:
             title, year = match.group(1), int(match.group(2))
 
-        candidates: list[Candidate] = []
-        notes: list[str] = []
+        found = SearchResult(query, title, year, clients)
         for client in clients:
             try:
                 items = client.lookup(query)
                 if not items and year:
                     # e.g. Sonarr doesn't find "Title 2022" but does find "Title" -> check the year afterwards
                     items = client.lookup(title)
-                candidates += [Candidate(client, item) for item in items[:10]]
+                found.candidates += [Candidate(client, item) for item in items[:10]]
             except ArrError as exc:
-                notes.append(exc.user_msg)
-        if not candidates:
-            text = "\n".join(notes) if notes else t("nothing_found", query=_plain(query))
-            if _EPISODE_TAG.search(query) or query.count(".") >= 3:   # looks like a release name
-                text += "\n" + t("tip_release", query=_plain(query))
-            self._reply(cmd, text)
-            return None
+                found.notes.append(exc.user_msg)
+                if exc.retryable:
+                    found.down.append(client.name)
+        found.exact = [c for c in found.candidates
+                       if _norm(c.title) == _norm(title) and (year is None or c.year == year)]
+        return found
 
-        exact = [c for c in candidates if _norm(c.title) == _norm(title) and (year is None or c.year == year)]
-        if len(exact) == 1 and not notes:
-            return exact[0]
+    def _nothing_found(self, cmd: Command, found: SearchResult, header: str = "") -> None:
+        text = "\n".join(found.notes) if found.notes else t("nothing_found", query=_plain(found.query))
+        if _EPISODE_TAG.search(found.query) or found.query.count(".") >= 3:   # looks like a release name
+            text += "\n" + t("tip_release", query=_plain(found.query))
+        self._reply(cmd, (header + "\n" if header else "") + text)
 
-        per_kind = 4 if len(clients) > 1 else 8
+    def _show_results(self, cmd: Command, found: SearchResult, action: str, hint: str, header: str = "") -> None:
+        per_kind = 4 if len(found.clients) > 1 else 8
         shown, counts = [], {}
-        for cand in exact + [c for c in candidates if c not in exact]:
+        for cand in found.exact + [c for c in found.candidates if c not in found.exact]:
             if counts.get(cand.client.kind, 0) < per_kind and len(shown) < 8:
                 shown.append(cand)
                 counts[cand.client.kind] = counts.get(cand.client.kind, 0) + 1
         self._pending[cmd.sender] = (time.time() + SELECTION_TTL_SECONDS, shown)
         self._season_lists.pop(cmd.sender, None)      # a new result list replaces an open season question
-        lines = [t("results", query=_plain(query))]
+        self._retry_offers.pop(cmd.sender, None)      # ... and an open retry question
+        lines = ([header] if header else []) + [t("results", query=_plain(found.query))]
         lines += [f"{i}. {c.label(details=True)}" + (t("already_there") if c.exists else "")
                   for i, c in enumerate(shown, 1)]
         lines += ["", t("reply_with", action=action, hint=hint, minutes=SELECTION_TTL_SECONDS // 60 or 1)]
-        lines += notes
+        lines += found.notes
         self._reply(cmd, "\n".join(lines))
-        return None
 
     # -- Limit (counted per title, admins unlimited) ------------------------------------ #
     def _limit_reached(self, cmd: Command, key: str) -> bool:
@@ -2146,9 +2320,11 @@ class RequestService:
         total = _to_int(stats.get("totalEpisodeCount")) or 0
         return total > 0 and (_to_int(stats.get("episodeFileCount")) or 0) >= total
 
-    def _ask_season(self, cmd: Command, cand: Candidate, numbers: list[int], info: dict[int, dict]) -> None:
+    def _ask_season(self, cmd: Command, cand: Candidate, numbers: list[int], info: dict[int, dict],
+                    header: str = "") -> None:
         self._season_lists[cmd.sender] = (time.time() + SELECTION_TTL_SECONDS, cand, numbers)
-        lines = [t("which_season_q", label=cand.label()), t("all_seasons_item")]
+        self._retry_offers.pop(cmd.sender, None)
+        lines = ([header] if header else []) + [t("which_season_q", label=cand.label()), t("all_seasons_item")]
         for n in numbers:
             season = info.get(n, {})
             total = _to_int(_dict(season.get("statistics")).get("totalEpisodeCount"))
@@ -2198,7 +2374,7 @@ class RequestService:
                 else:
                     cand.item = dict(cand.item, **cand.client.add(cand.item, search=True))
             except ArrError as exc:
-                self._add_failed(cmd, cand, exc)
+                self._add_failed(cmd, cand, exc, retry=True)
                 return
             self._count(cmd, cand)
             log.info("Requested by %s: %s (no seasons yet) -> Sonarr", _mask_number(cmd.sender), cand.label())
@@ -2209,18 +2385,154 @@ class RequestService:
             try:   # nothing monitored: Sonarr must not download anything before a release is picked
                 cand.item = dict(cand.item, **cand.client.add(cand.item, search=False, monitored=False))
             except ArrError as exc:
-                self._add_failed(cmd, cand, exc)
+                self._add_failed(cmd, cand, exc, retry=True, seasons=set(chosen))
                 return
             added_now = True
             cand.client.wait_for_episodes(_to_int(cand.item.get("id")) or 0)
         todo = [n for n in sorted(chosen) if not self._season_complete(info.get(n, {}))]
         self._offer(Selection(cmd, cand, seasons=todo, added_now=added_now, mandatory=True))
 
-    def _add_failed(self, cmd: Command, cand: Candidate, exc: ArrError) -> None:
+    def _add_failed(self, cmd: Command, cand: Candidate, exc: ArrError, *, retry: bool = False,
+                    seasons: set[int] | None = None) -> None:
+        """retry=True (!request): Radarr/Sonarr down -> offer "0 = cancel, 1 = request once it works again"."""
         if exc.already_exists:
             self._reply(cmd, t("already_in_arr", label=cand.label(), arr=cand.client.name))
+        elif retry and exc.retryable:
+            self._offer_retry(WaitingRequest(cmd, cand, seasons), exc.user_msg, "retry_choice", cand.poster())
         else:
             self._reply(cmd, exc.user_msg)
+
+    def _offer_retry(self, offer: WaitingRequest, text: str, choice: str, poster: Poster | None = None) -> None:
+        self._retry_offers[offer.cmd.sender] = (time.time() + SELECTION_TTL_SECONDS, offer)
+        text += t(choice, arr=offer.arr) + "\n\n" \
+            + t("reply_with", action="!request", hint="", minutes=SELECTION_TTL_SECONDS // 60 or 1)
+        self._reply(offer.cmd, text, poster=poster)
+
+    # -- Retry once Radarr/Sonarr work again ------------------------------------------------ #
+    def _retry_choice(self, cmd: Command, choice: int) -> bool:
+        """'!request 0|1' after a failed search or add. False = no retry question open."""
+        expires, offer = self._retry_offers.get(cmd.sender, (0.0, None))
+        if offer is None or choice not in (0, 1):
+            return False
+        self._retry_offers.pop(cmd.sender, None)
+        if time.time() > expires:
+            self._reply(cmd, t("retry_offer_expired"))
+        elif choice == 0:
+            self._reply(cmd, t("retry_cancelled", label=offer.label))
+        elif any(j.cmd.sender == cmd.sender and j.key == offer.key for j in self._waiting):
+            self._reply(cmd, t("retry_waiting", label=offer.label))
+        elif len(self._waiting) >= MAX_RETRY_REQUESTS:
+            self._reply(cmd, t("retry_full"))
+        elif offer.cand is None or not self._limit_reached(cmd, offer.cand.key):
+            now = time.time()
+            offer.next_try, offer.give_up = now + REQUEST_RETRY_INTERVAL, now + REQUEST_RETRY_WINDOW
+            self._waiting.append(offer)
+            log.info("Request waits for %s by %s: %s", offer.arr, _mask_number(cmd.sender), offer.label)
+            self._reply(cmd, t("retry_queued" if offer.cand else "search_queued", label=offer.label,
+                               every=_fmt_duration(REQUEST_RETRY_INTERVAL),
+                               duration=_fmt_duration(REQUEST_RETRY_WINDOW)))
+        return True
+
+    def _run_waiting(self) -> None:
+        """Try the waiting requests that are due. One failure per Radarr/Sonarr is enough: the others for the
+        same one are postponed without another attempt. A failed one moves to the end of the line, so one
+        broken title can't keep the others from ever being tried."""
+        now = time.time()
+        down: set[str] = set()
+        for job in [j for j in self._waiting if j.next_try <= now]:
+            if job.arr in down:
+                job.next_try = now + REQUEST_RETRY_INTERVAL
+                continue
+            try:
+                self._attempt(job)
+            except ArrError as exc:
+                if exc.retryable and time.time() < job.give_up:
+                    down.add(job.arr)
+                    job.next_try = time.time() + REQUEST_RETRY_INTERVAL
+                    self._waiting.remove(job)
+                    self._waiting.append(job)
+                    log.info("%s still not working, %s keeps waiting", job.arr, job.label)
+                    continue
+                self._waiting.remove(job)
+                if exc.retryable:
+                    log.info("Waiting request given up: %s", job.label)
+                    self._reply(job.cmd, t("retry_gave_up", arr=job.arr, label=job.label,
+                                           duration=_fmt_duration(REQUEST_RETRY_WINDOW)))
+                else:
+                    self._reply(job.cmd, t("retry_failed", label=job.label) + "\n" + exc.user_msg)
+                continue
+            if job in self._waiting:
+                self._waiting.remove(job)
+
+    def _attempt(self, job: WaitingRequest) -> None:
+        """One attempt. Raises ArrError (retryable = keep waiting); otherwise the requester has been answered."""
+        if job.cand is None and not self._retry_search(job):
+            return
+        cand = job.cand
+        if self._retry_add(job):
+            self._reply(job.cmd, t("movie_available", label=cand.label()))
+            return
+        self._count(job.cmd, cand)
+        log.info("Waiting request done for %s: %s -> %s", _mask_number(job.cmd.sender), cand.label(), cand.client.name)
+        hint = _release_hint(cand.item) if cand.is_movie else ""
+        self._reply(job.cmd, t("retry_done", label=cand.label(), arr=cand.client.name, where=self._where(job.cmd),
+                               hint=hint), poster=cand.poster())
+
+    def _retry_search(self, job: WaitingRequest) -> bool:
+        """Search again. True = exactly one match that can be requested right away (job.cand is set now).
+        Otherwise the requester gets the result list, the season question or "nothing found"."""
+        found = self._search(job.cmd, job.query, "!request")
+        if found is None:
+            return False
+        if not found.candidates and found.down:
+            raise ArrError(found.notes[0], retryable=True)
+        back = t("search_back", arr=job.arrs)
+        if not found.candidates:
+            self._nothing_found(job.cmd, found, back)
+            return False
+        if len(found.exact) != 1 or found.notes:
+            hint = f" s{job.season}" if job.season is not None else ""
+            self._show_results(job.cmd, found, "!request", hint, back)
+            return False
+        cand = found.exact[0]
+        seasons = None
+        if not cand.is_movie:
+            numbers, info = self._season_overview(cand)
+            if job.season is not None:
+                seasons = {job.season}
+            elif len(numbers) > 1:   # which season(s)? Only the requester can say
+                self._ask_season(job.cmd, cand, numbers, info, back)
+                return False
+            elif numbers:
+                seasons = set(numbers)
+        if self._limit_reached(job.cmd, cand.key):
+            return False
+        job.cand, job.seasons = cand, seasons
+        return True
+
+    @staticmethod
+    def _retry_add(job: WaitingRequest) -> bool:
+        """Add the title monitored with a search. Already there (e.g. the timed-out add went through after all,
+        unmonitored): monitor and search it. Returns True if the movie is already downloaded."""
+        cand, client = job.cand, job.cand.client
+        try:
+            cand.item = dict(cand.item, **client.add(cand.item, search=True, seasons=job.seasons))
+            return False
+        except ArrError as exc:
+            if not exc.already_exists:
+                raise
+        existing = client.find(cand.item)
+        if not existing:
+            raise ArrError(t("not_found_in_arr", label=cand.label(), arr=client.name))
+        cand.item = dict(cand.item, **existing)
+        item_id = _to_int(existing.get("id")) or 0
+        if cand.is_movie:
+            if existing.get("hasFile"):
+                return True
+            client.monitor_movie(item_id)
+        else:
+            client.monitor_seasons(item_id, job.seasons or set(), search=True)
+        return False
 
     # -- !request -------------------------------------------------------------------------- #
     def _add(self, cmd: Command, cand: Candidate, season: int | None = None) -> None:
@@ -2262,7 +2574,7 @@ class RequestService:
         try:   # unmonitored: Radarr must not download anything before a release is picked
             cand.item = dict(cand.item, **cand.client.add(cand.item, search=False, monitored=False))
         except ArrError as exc:
-            self._add_failed(cmd, cand, exc)
+            self._add_failed(cmd, cand, exc, retry=True)
             return
         log.info("Added unmonitored for the release choice by %s: %s", _mask_number(cmd.sender), cand.label())
         self._offer(Selection(cmd, cand, added_now=True, mandatory=True))
@@ -2859,7 +3171,9 @@ def validate_config() -> list[str]:
                                    ("SIGNAL_RETRY_WINDOW", SIGNAL_RETRY_WINDOW, 0, 86400),
                                    ("HEALTH_GRACE_SECONDS", HEALTH_GRACE_SECONDS, 1, 3600),
                                    ("ANNOUNCE_MAX_WAIT_SECONDS", ANNOUNCE_MAX_WAIT_SECONDS, 0, 7 * 86400),
-                                   ("QUEUE_RECHECK_SECONDS", QUEUE_RECHECK_SECONDS, 1, 3600)):
+                                   ("QUEUE_RECHECK_SECONDS", QUEUE_RECHECK_SECONDS, 1, 3600),
+                                   ("REQUEST_RETRY_INTERVAL", REQUEST_RETRY_INTERVAL, 1, 86400),
+                                   ("REQUEST_RETRY_WINDOW", REQUEST_RETRY_WINDOW, 1, 7 * 86400)):
         if not low <= value <= high:
             problems.append(f"{name} must be between {low} and {high} (is {value})")
     if REQUESTS_ENABLED:

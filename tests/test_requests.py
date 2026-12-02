@@ -42,7 +42,8 @@ MEMBER3, ADMIN = "+4900000000013", "+4900000000014"
 MEMBER4, MEMBER5, MEMBER6 = "+4900000000015", "+4900000000016", "+4900000000017"
 MEMBER7, MEMBER8, MEMBER9 = "+4900000000018", "+4900000000019", "+4900000000020"
 MEMBER10, MEMBER11, MEMBER12 = "+4900000000021", "+4900000000023", "+4900000000024"
-MEMBER13 = "+4900000000025"
+MEMBER13, MEMBER14, MEMBER15 = "+4900000000025", "+4900000000026", "+4900000000027"
+MEMBER16 = "+4900000000028"
 
 chat_in: "queue.Queue[dict | None]" = queue.Queue()         # messages pushed to the relay via WebSocket
 sent: list[dict] = []                                       # what the relay sent to Signal
@@ -149,6 +150,29 @@ RADARR_LOOKUP = {
     "many movie": [{"title": "Many Movie", "year": 2022, "tmdbId": 8017}],
     "split movie": [{"title": "Split Movie", "year": 2020, "tmdbId": 8018}],
     "restart movie": [{"title": "Restart Movie", "year": 2019, "tmdbId": 8019}],
+    # Radarr's metadata server (SkyHook) is down: adding them times out inside Radarr while `outage` is set
+    "outage movie": [{"title": "Outage Movie", "year": 2021, "tmdbId": 8020}],
+    "outage movie two": [{"title": "Outage Movie Two", "year": 2022, "tmdbId": 8021}],
+    "outage film": [{"title": "Outage Film", "year": 2020, "tmdbId": 8022},      # ambiguous: same title twice
+                    {"title": "Outage Film", "year": 2023, "tmdbId": 8023}],
+    # every way adding can fail (ADD_FAIL decides per TMDB ID)
+    "generic fail": [{"title": "Generic Fail", "year": 2011, "tmdbId": 8040}],
+    "slow add": [{"title": "Slow Add", "year": 2012, "tmdbId": 8041}],
+    "dropped add": [{"title": "Dropped Add", "year": 2013, "tmdbId": 8042}],
+    "invalid add": [{"title": "Invalid Add", "year": 2014, "tmdbId": 8043}],
+    "forbidden add": [{"title": "Forbidden Add", "year": 2015, "tmdbId": 8044}],
+    "late add": [{"title": "Late Add", "year": 2016, "tmdbId": 8045}],
+    "late file": [{"title": "Late File", "year": 2017, "tmdbId": 8046}],
+    "broken later": [{"title": "Broken Later", "year": 2018, "tmdbId": 8047}],
+    "twice movie": [{"title": "Twice Movie", "year": 2019, "tmdbId": 8048}],
+    "give up movie": [{"title": "Give Up Movie", "year": 2020, "tmdbId": 8049}],
+    "stop movie": [{"title": "Stop Movie", "year": 2021, "tmdbId": 8050}],
+    "expired choice": [{"title": "Expired Choice", "year": 2022, "tmdbId": 8051}],
+    # the search itself fails (LOOKUP_FAIL decides per term)
+    "lost movie": [{"title": "Lost Movie", "year": 2018, "tmdbId": 8030}],
+    "twin lost": [{"title": "Twin Lost", "year": 2001, "tmdbId": 8031},
+                  {"title": "Twin Lost", "year": 2002, "tmdbId": 8032}],
+    "vanished movie": [],
     "future movie": [{"title": "Future Movie", "year": 2099, "tmdbId": 8011, "status": "announced",
                       "digitalRelease": "2099-05-01T00:00:00Z"}],
     # German release names: only the umlaut spelling finds the movie, under its original title
@@ -163,6 +187,14 @@ TWIN_SHOW = {"title": "Twin Seasons", "year": 2021, "tvdbId": 9005,
              "seasons": [{"seasonNumber": 1}, {"seasonNumber": 2}, {"seasonNumber": 3}]}
 SONARR_LOOKUP = {"sample movie": [ORIGIN_SHOW], "sample show origins": [ORIGIN_SHOW], "sample show": [SAMPLE_SHOW],
                  "twin seasons": [TWIN_SHOW],
+                 "lost show": [{"title": "Lost Show", "year": 2015, "tvdbId": 9030,
+                                "seasons": [{"seasonNumber": 1}, {"seasonNumber": 2}, {"seasonNumber": 3}]}],
+                 "lost show two": [{"title": "Lost Show Two", "year": 2016, "tvdbId": 9031,
+                                    "seasons": [{"seasonNumber": 1}, {"seasonNumber": 2}]}],
+                 "down show": [{"title": "Down Show", "year": 2017, "tvdbId": 9032,
+                                "seasons": [{"seasonNumber": 1}, {"seasonNumber": 2}]}],
+                 "half outage": [{"title": "Half Outage", "year": 2018, "tvdbId": 9033,
+                                  "seasons": [{"seasonNumber": 1}]}],
                  # first hit is the wrong show -> relay must roll it back and try the next one
                  "der grosse coup": [{"title": "Coup Show", "year": 2018, "tvdbId": 9003,
                                       "seasons": [{"seasonNumber": 1}]},
@@ -174,6 +206,22 @@ SEASON_STATS = {("Sample Show", 1): (9, 9), ("Sample Show", 2): (0, 10)}   # (fi
 puts: list[dict] = []
 commands: list[dict] = []
 episode_monitor: list[dict] = []
+outage = {"on": True}
+# Failure modes: metadata (500 from SkyHook), generic (other 500), timeout (no answer within the relay's 20 s),
+# drop (connection closed without an answer), invalid (400 validation), forbidden (401),
+# late / latefile (Radarr times out, but the movie lands in the library anyway – without / with a file)
+ADD_FAIL: dict[int, str] = {8040: "generic", 8041: "timeout", 8042: "drop", 8043: "invalid", 8044: "forbidden",
+                            8045: "late", 8046: "latefile", 8047: "metadata", 8048: "metadata", 8049: "metadata",
+                            8050: "metadata", 8051: "metadata", 9032: "metadata"}
+LOOKUP_FAIL: dict[tuple[str, str], str] = {
+    ("radarr", "lost movie"): "metadata", ("radarr", "slow search"): "timeout",
+    ("radarr", "gone search"): "drop", ("radarr", "denied search"): "forbidden",
+    ("radarr", "invalid search"): "invalid", ("radarr", "twin lost"): "metadata",
+    ("radarr", "vanished movie"): "metadata", ("sonarr", "lost show"): "metadata",
+    ("sonarr", "lost show two"): "metadata", ("radarr", "half outage"): "metadata",
+    ("radarr", "all down"): "metadata", ("sonarr", "all down"): "metadata",
+}
+LATE_IDS: set[int] = set()
 
 
 def check(name: str, ok) -> None:
@@ -200,6 +248,30 @@ class Fake(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(raw)
 
+    def _fail(self, mode: str, what: str) -> None:
+        """Answer like a broken Radarr/Sonarr (see ADD_FAIL / LOOKUP_FAIL)."""
+        if mode == "timeout":
+            time.sleep(22)                            # longer than the relay waits (20 s)
+            try:
+                self._json(500, {"message": "too late"})
+            except OSError:
+                pass
+            return
+        if mode == "drop":
+            self.close_connection = True              # no answer at all -> "connection closed"
+            return
+        if mode in ("metadata", "late", "latefile"):
+            message = ("Search for 'x' failed. Unable to communicate with SkyHook." if what == "search"
+                       else "Http request timed out")
+            return self._json(500, {"message": message, "description": "System.Net.WebException: " + message
+                                    + " at NzbDrone.Core.MetadataSource.SkyHook.SkyHookProxy"})
+        if mode == "generic":
+            return self._json(500, {"message": "Database is locked"})
+        if mode == "invalid":
+            return self._json(400, [{"propertyName": "RootFolderPath", "errorCode": "RootFolderValidator",
+                                     "errorMessage": "Root folder path is invalid"}])
+        return self._json(401, {"message": "Unauthorized"})
+
     def _arr_auth(self) -> str | None:
         kind = "radarr" if self.path.startswith("/radarr") else "sonarr"
         return kind if self.headers.get("X-Api-Key") == f"{kind}key" else None
@@ -221,6 +293,13 @@ class Fake(BaseHTTPRequestHandler):
             return self._json(200, [{"id": 4, "name": "HD-1080p"}, {"id": 6, "name": "Ultra-HD"}])
         if sub == "/rootfolder":
             return self._json(200, [{"id": 1, "path": "/movies" if kind == "radarr" else "/tv"}])
+        if sub.endswith("/lookup") and (kind, term) in LOOKUP_FAIL:
+            return self._fail(LOOKUP_FAIL[(kind, term)], "search")
+        if sub in ("/movie", "/series"):              # GET /movie?tmdbId= / /series?tvdbId=
+            key = "tmdbId" if kind == "radarr" else "tvdbId"
+            wanted = int(urllib.parse.parse_qs(path.query)[key][0])
+            return self._json(200, [dict(v, id=k) for k, v in library.items()
+                                    if v["kind"] == kind and v.get(key) == wanted])
         if sub == "/movie/lookup":
             return self._json(200, in_library("radarr", RADARR_LOOKUP.get(term, [])))
         if sub == "/series/lookup":
@@ -264,6 +343,21 @@ class Fake(BaseHTTPRequestHandler):
                 return self._json(404, {"message": "Couldn't find requested release in cache"})
             grabs.append((kind, body))
             return self._json(200, {})
+        if body.get("tmdbId") in (8020, 8021, 8022, 8023) and outage["on"]:
+            return self._json(500, {"message": "Http request timed out",
+                                    "description": "System.Net.WebException: Http request timed out   at "
+                                                   "NzbDrone.Core.MetadataSource.SkyHook.SkyHookProxy.GetMovieInfo"})
+        ext_id = body.get("tmdbId") or body.get("tvdbId")
+        if ext_id in LATE_IDS and any(v.get("tmdbId") == ext_id for v in library.values()):
+            return self._json(400, [{"propertyName": "TmdbId", "errorCode": "MovieExistsValidator",
+                                     "errorMessage": "This movie has already been added"}])
+        mode = ADD_FAIL.get(ext_id)
+        if mode in ("late", "latefile"):              # Radarr gave up answering but added the movie anyway
+            LATE_IDS.add(ext_id)
+            library[100 + len(library)] = {"kind": kind, "title": body["title"], "year": body.get("year"),
+                                           "tmdbId": ext_id, "monitored": False, "hasFile": mode == "latefile"}
+        if mode:
+            return self._fail(mode, "add")
         if body.get("tmdbId") == 999:
             return self._json(400, [{"propertyName": "TmdbId", "errorCode": "MovieExistsValidator",
                                      "errorMessage": "This movie has already been added"}])
@@ -384,7 +478,8 @@ def main() -> int:
                AGGREGATE_SECONDS="1", SEND_POSTERS="false", REQUESTS_ENABLED="true",
                RADARR_URL=f"{fake}/radarr", RADARR_API_KEY="radarrkey", RADARR_QUALITY_PROFILE="Ultra-HD",
                SONARR_URL=f"{fake}/sonarr", SONARR_API_KEY="sonarrkey",
-               REQUEST_LIMIT_PER_DAY="2", REQUEST_ADMINS=ADMIN, PYTHONIOENCODING="utf-8")
+               REQUEST_LIMIT_PER_DAY="2", REQUEST_ADMINS=ADMIN, REQUEST_RETRY_INTERVAL="2",
+               PYTHONIOENCODING="utf-8")
 
     # Startup refuses incomplete request configuration
     p = subprocess.run([sys.executable, RELAY], capture_output=True, text=True, timeout=15,
@@ -725,6 +820,238 @@ def main() -> int:
         check("3rd title refused (limit counts picked titles)",
               expect_reply("limit 2") is not None and not any(b.get("tmdbId") == 8015 for _, b in added))
 
+        # ---------------- Radarr's metadata server down while adding: cancel or retry later ----------------
+        lea, ole = dict(sender=MEMBER14, name="Lea"), dict(sender=MEMBER15, name="Ole")
+        say("!request Outage Movie", **lea)
+        r = expect_reply("metadata server", timeout=15)
+        check("add fails at Radarr's metadata server -> clear message + choice 0 = cancel / 1 = later",
+              r and "not on our side" in r["message"] and "0. Cancel the request" in r["message"]
+              and "1. Request it automatically" in r["message"] and "!request <no.>" in r["message"])
+        say("!request 1", **lea)
+        check("'!request 1' -> request waits", expect_reply("I'll try to request 🎬 Outage Movie") is not None)
+        time.sleep(3)
+        check("still down -> nothing added, no reply yet",
+              not any(b.get("tmdbId") == 8020 for _, b in added) and not expect_reply("Requested:** 🎬 Outage", 0.1))
+        outage["on"] = False
+        r = expect_reply("**Requested:** 🎬 Outage Movie", timeout=15)
+        body = next((b for k, b in added if k == "radarr" and b.get("tmdbId") == 8020), None)
+        check("server back -> added MONITORED WITH search (Radarr grabs the best release), requester told",
+              r and body and body["monitored"] is True and body["addOptions"]["searchForMovie"] is True
+              and r.get("quote_author") == MEMBER14 and r["recipients"] == [GROUP])
+        outage["on"] = True
+        say("!request Outage Movie Two", **ole)
+        expect_reply("metadata server", timeout=15)
+        say("!request 0", **ole)
+        check("'!request 0' -> request cancelled",
+              expect_reply("request for 🎬 Outage Movie Two (2022) is cancelled") is not None)
+        outage["on"] = False
+        time.sleep(5)
+        check("cancelled request is never retried", not any(b.get("tmdbId") == 8021 for _, b in added))
+
+        # ambiguous title: pick from the result list, add fails -> "1" means "retry", not "result no. 1"
+        outage["on"] = True
+        uwe = dict(sender=MEMBER16, name="Uwe")
+        say("!request Outage Film", **uwe)
+        r = expect_reply("Results for")
+        check("ambiguous outage title -> result list first", r and "2. 🎬 Outage Film (2023)" in r["message"])
+        say("!request 2", **uwe)
+        r = expect_reply("metadata server", timeout=15)
+        check("pick no. 2, add fails -> retry choice for the picked title", r is not None)
+        say("!request 1", **uwe)
+        check("'!request 1' then queues the picked title (not result no. 1)",
+              expect_reply("I'll try to request 🎬 Outage Film (2023)") is not None)
+        outage["on"] = False
+        r = expect_reply("**Requested:** 🎬 Outage Film (2023)", timeout=15)
+        check("server back -> exactly the picked title added",
+              r and any(b.get("tmdbId") == 8023 for _, b in added) and not any(b.get("tmdbId") == 8022 for _, b in added))
+
+        # ================= every error case: adding fails =================
+        def who(n: int, name: str) -> dict:
+            return dict(sender=f"+491111111{n:03d}", name=name)
+
+        def lib_id(tmdb: int) -> int:
+            return next((k for k, v in library.items() if v.get("tmdbId") == tmdb), 0)
+
+        say("!request Generic Fail", **who(1, "Al"))
+        r = expect_reply("Radarr reports an error: Database is locked", timeout=15)
+        check("add: other 5xx -> Radarr's error text + choice 0/1", r and "0. Cancel the request" in r["message"])
+        say("!request 0", **who(1, "Al"))
+        expect_reply("is cancelled")
+
+        say("!request Slow Add", **who(2, "Bo"))
+        r = expect_reply("isn't answering in time", timeout=40)
+        check("add: no answer within 20 s -> 'not answering in time' + choice 0/1",
+              r and "0. Cancel the request" in r["message"])
+        say("!request 0", **who(2, "Bo"))
+        expect_reply("is cancelled")
+
+        say("!request Dropped Add", **who(3, "Cy"))
+        r = expect_reply("Radarr is not reachable", timeout=15)
+        check("add: connection closed without an answer -> 'not reachable' + choice 0/1",
+              r and "0. Cancel the request" in r["message"])
+        say("!request 0", **who(3, "Cy"))
+        expect_reply("is cancelled")
+
+        say("!request Invalid Add", **who(4, "Di"))
+        r = expect_reply("Root folder path is invalid", timeout=15)
+        check("add: 400 validation error -> error text, NO retry choice", r and "0. Cancel" not in r["message"])
+        say("!request Forbidden Add", **who(5, "Ed"))
+        r = expect_reply("denies access", timeout=15)
+        check("add: 401 -> 'denies access', NO retry choice", r and "0. Cancel" not in r["message"])
+
+        say("!request Late Add", **who(6, "Fe"))
+        expect_reply("metadata server", timeout=15)
+        say("!request 1", **who(6, "Fe"))
+        expect_reply("I'll try to request")
+        late_id = lib_id(8045)
+        ADD_FAIL.pop(8045)
+        r = expect_reply("**Requested:** 🎬 Late Add", timeout=15)
+        check("retry: the timed-out add went through after all -> monitored + MoviesSearch instead",
+              r and library[late_id]["monitored"] is True
+              and any(late_id in c.get("movieIds", []) for c in commands if c.get("name") == "MoviesSearch"))
+
+        say("!request Late File", **who(7, "Gil"))
+        expect_reply("metadata server", timeout=15)
+        say("!request 1", **who(7, "Gil"))
+        expect_reply("I'll try to request")
+        ADD_FAIL.pop(8046)
+        check("retry: meanwhile already downloaded -> 'already available'",
+              expect_reply("🎬 Late File (2017) is already available", timeout=15) is not None)
+
+        say("!request Broken Later", **who(8, "Hu"))
+        expect_reply("metadata server", timeout=15)
+        say("!request 1", **who(8, "Hu"))
+        expect_reply("I'll try to request")
+        ADD_FAIL[8047] = "invalid"
+        r = expect_reply("couldn't be requested after all", timeout=15)
+        check("retry: a lasting error (400) -> stop waiting, tell why",
+              r and "Root folder path is invalid" in r["message"])
+
+        say("!request Twice Movie", **who(9, "Ina"))
+        expect_reply("metadata server", timeout=15)
+        say("!request 1", **who(9, "Ina"))
+        expect_reply("I'll try to request")
+        say("!request Twice Movie", **who(9, "Ina"))
+        expect_reply("metadata server", timeout=15)
+        say("!request 1", **who(9, "Ina"))
+        check("same title twice -> 'already waiting', not queued twice",
+              expect_reply("🎬 Twice Movie (2019) is already waiting") is not None)
+        ADD_FAIL.pop(8048)
+        expect_reply("**Requested:** 🎬 Twice Movie", timeout=15)
+        check("... and added only once", len([b for _, b in added if b.get("tmdbId") == 8048]) == 1)
+
+        say("!request Expired Choice", **who(10, "Jo"))     # retry choice open ...
+        expect_reply("metadata server", timeout=15)
+        say("!request NichtsDa", **who(10, "Jo"))           # ... a new search discards the open choice
+        expect_reply("Nothing found")
+        say("!request 1", **who(10, "Jo"))
+        r = expect_reply("Please give a title")
+        check("a new search discards an open retry choice ('!request 1' is no retry any more)",
+              r is not None and not expect_reply("I'll try", 0.5))
+
+        say("!request serie Down Show s2", **who(11, "Kim"))
+        expect_reply("metadata server", timeout=15)
+        say("!request 1", **who(11, "Kim"))
+        expect_reply("I'll try to request 📺 Down Show")
+        ADD_FAIL.pop(9032)
+        r = expect_reply("**Requested:** 📺 Down Show", timeout=15)
+        show = [b for k, b in added if k == "sonarr" and b.get("tvdbId") == 9032]
+        check("show: add fails, retry -> exactly the chosen season monitored, with search",
+              r and len(show) == 1 and show[0]["addOptions"]["searchForMissingEpisodes"] is True
+              and [x["seasonNumber"] for x in show[0]["seasons"] if x["monitored"]] == [2])
+
+        # ================= every error case: the search fails =================
+        say("!request film Lost Movie", **who(20, "Lu"))
+        r = expect_reply("metadata server", timeout=15)
+        check("search: metadata server down -> clear message + choice 0 / 1 = search again",
+              r and "0. Cancel the request" in r["message"] and "1. Search again automatically" in r["message"])
+        say("!request 1", **who(20, "Lu"))
+        check("'!request 1' -> search waits (label without 'film')",
+              expect_reply("I'll search for “Lost Movie” again") is not None)
+        time.sleep(3)
+        check("search still failing -> nothing added yet", not any(b.get("tmdbId") == 8030 for _, b in added))
+        LOOKUP_FAIL.pop(("radarr", "lost movie"))
+        r = expect_reply("**Requested:** 🎬 Lost Movie (2018)", timeout=15)
+        body = next((b for _, b in added if b.get("tmdbId") == 8030), None)
+        check("search back, one clear match -> requested right away, monitored WITH search",
+              r and body and body["monitored"] is True and body["addOptions"]["searchForMovie"] is True)
+
+        say("!request film Slow Search", **who(21, "Mo"))
+        r = expect_reply("isn't answering in time", timeout=40)
+        check("search: no answer within 20 s -> 'not answering in time' + choice",
+              r and "1. Search again automatically" in r["message"])
+        say("!request 0", **who(21, "Mo"))
+        check("search: '!request 0' -> cancelled", expect_reply("“Slow Search” is cancelled") is not None)
+
+        say("!request film Gone Search", **who(22, "Ny"))
+        r = expect_reply("Radarr is not reachable", timeout=15)
+        check("search: connection closed -> 'not reachable' + choice",
+              r and "1. Search again automatically" in r["message"])
+        say("!request 0", **who(22, "Ny"))
+        expect_reply("is cancelled")
+
+        say("!request film Denied Search", **who(23, "Oz"))
+        r = expect_reply("denies access", timeout=15)
+        check("search: 401 -> 'denies access', NO retry choice", r and "0. Cancel" not in r["message"])
+        say("!request film Invalid Search", **who(23, "Oz"))
+        r = expect_reply("Root folder path is invalid", timeout=15)
+        check("search: 400 -> error text, NO retry choice", r and "0. Cancel" not in r["message"])
+
+        say("!request film Twin Lost", **who(24, "Pia"))
+        expect_reply("metadata server", timeout=15)
+        say("!request 1", **who(24, "Pia"))
+        expect_reply("I'll search for")
+        LOOKUP_FAIL.pop(("radarr", "twin lost"))
+        r = expect_reply("Results for “Twin Lost”", timeout=15)
+        check("search back, several matches -> 'works again' + result list, nothing added",
+              r and r["message"].startswith("✅ Radarr works again.") and "2. 🎬 Twin Lost (2002)" in r["message"]
+              and not any(b.get("tmdbId") in (8031, 8032) for _, b in added))
+        say("!request 2", **who(24, "Pia"))
+        check("... then the normal flow: release list for the picked title",
+              expect_reply("Releases for 🎬 Twin Lost (2002)", timeout=15) is not None)
+
+        say("!request serie Lost Show", **who(25, "Quinn"))
+        expect_reply("metadata server", timeout=15)
+        say("!request 1", **who(25, "Quinn"))
+        expect_reply("I'll search for")
+        LOOKUP_FAIL.pop(("sonarr", "lost show"))
+        r = expect_reply("which season?", timeout=15)
+        check("search back, show without season -> 'works again' + season question, nothing added",
+              r and "Sonarr works again" in r["message"] and not any(b.get("tvdbId") == 9030 for _, b in added))
+
+        say("!request serie Lost Show Two s2", **who(26, "Rae"))
+        expect_reply("metadata server", timeout=15)
+        say("!request 1", **who(26, "Rae"))
+        expect_reply("I'll search for “Lost Show Two”")
+        LOOKUP_FAIL.pop(("sonarr", "lost show two"))
+        r = expect_reply("**Requested:** 📺 Lost Show Two", timeout=15)
+        show = next((b for k, b in added if k == "sonarr" and b.get("tvdbId") == 9031), None)
+        check("search back, show with season (s2) -> requested right away, only season 2, with search",
+              r and show and show["addOptions"]["searchForMissingEpisodes"] is True
+              and [x["seasonNumber"] for x in show["seasons"] if x["monitored"]] == [2])
+
+        say("!request film Vanished Movie", **who(27, "Sam"))
+        expect_reply("metadata server", timeout=15)
+        say("!request 1", **who(27, "Sam"))
+        expect_reply("I'll search for")
+        LOOKUP_FAIL.pop(("radarr", "vanished movie"))
+        r = expect_reply("Nothing found for “Vanished Movie”", timeout=15)
+        check("search back, nothing found -> 'works again' + 'nothing found'",
+              r and "Radarr works again" in r["message"])
+
+        say("!request Half Outage", **who(28, "Tom"))
+        r = expect_reply("Results for “Half Outage”", timeout=15)
+        check("only Radarr down, Sonarr finds it -> result list + Radarr's error, NO retry choice",
+              r and "📺 Half Outage" in r["message"] and "metadata server" in r["message"]
+              and "0. Cancel" not in r["message"])
+
+        say("!request All Down", **who(29, "Uli"))
+        r = expect_reply("Search again automatically as soon as Radarr/Sonarr works again", timeout=15)
+        check("Radarr AND Sonarr down -> both errors + choice naming both",
+              r and r["message"].count("metadata server") == 2)
+        say("!request 0", **who(29, "Uli"))
+        expect_reply("is cancelled")
+
         # Test Movie arrives -> announcement names the requester
         req = urllib.request.Request(
             f"http://127.0.0.1:{relay_port}/radarr", method="POST",
@@ -742,7 +1069,8 @@ def main() -> int:
     # ------- second run: separate request group (REQUEST_GROUP) + short list lifetime -------
     ws_connected.clear()
     graceful = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {}
-    relay = subprocess.Popen([sys.executable, RELAY], env=dict(env, SELECTION_TTL_SECONDS="4", REQUEST_GROUP=GROUP2),
+    relay = subprocess.Popen([sys.executable, RELAY], env=dict(env, SELECTION_TTL_SECONDS="4", REQUEST_GROUP=GROUP2,
+                                                               REQUEST_RETRY_INTERVAL="1", REQUEST_RETRY_WINDOW="3"),
                              stdout=log_file, stderr=log_file, **graceful)
     try:
         check("relay (request group, short list lifetime) connects", ws_connected.wait(15))
@@ -777,10 +1105,31 @@ def main() -> int:
         say("!grab 1", **mia)
         check("!grab after expiry -> no open list", expect_reply("no open release list") is not None)
 
+        # retry choice expires / waiting request gives up after REQUEST_RETRY_WINDOW
+        vic = dict(sender="+491111111040", name="Vic", group=GROUP2_INTERNAL)
+        say("!request Expired Choice", **vic)
+        expect_reply("metadata server", timeout=15)
+        time.sleep(5)
+        say("!request 1", **vic)
+        check("retry choice answered too late -> 'expired'", expect_reply("The choice has expired") is not None)
+        say("!request Give Up Movie", **vic)
+        expect_reply("metadata server", timeout=15)
+        say("!request 1", **vic)
+        check("short window -> 'every 1 s (for up to 3 s)'", expect_reply("every 1 s (for up to 3 s)") is not None)
+        r = expect_reply("didn't work for 3 s", timeout=15)
+        check("still down after REQUEST_RETRY_WINDOW -> given up, requester told",
+              r and "🎬 Give Up Movie (2020) is cancelled" in r["message"]
+              and not any(b.get("tmdbId") == 8049 for _, b in added))
+
         # container stops (update/restart) while a list is open -> the unpicked title is cleaned up
         say("!request Restart Movie", **mia)
         expect_reply("Releases for 🎬 Restart Movie")
         restart_id = next((k for k, v in library.items() if v.get("tmdbId") == 8019), 0)
+        wes = dict(sender="+491111111041", name="Wes", group=GROUP2_INTERNAL)
+        say("!request Stop Movie", **wes)
+        expect_reply("metadata server", timeout=15)
+        say("!request 1", **wes)
+        expect_reply("I'll try to request")
         relay.send_signal(signal.CTRL_BREAK_EVENT if os.name == "nt" else signal.SIGTERM)
         relay.wait(15)
         r = expect_reply("The bot is restarting", timeout=5)
@@ -788,6 +1137,8 @@ def main() -> int:
               r and "Restart Movie" in r["message"] and "was removed from Radarr again" in r["message"]
               and r["recipients"] == [GROUP2] and restart_id not in library
               and any(d.endswith(f"/movie/{restart_id}?deleteFiles=false&addImportExclusion=false") for d in deletes))
+        r = expect_reply("the waiting request for 🎬 Stop Movie", timeout=5)
+        check("stop with a waiting request -> requester told it is cancelled", r and r["recipients"] == [GROUP2])
     finally:
         chat_in.put(None)
         relay.terminate()

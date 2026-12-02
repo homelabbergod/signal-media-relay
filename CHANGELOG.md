@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.11.0
+
+### Added
+- **Requests during a Radarr/Sonarr outage:** if the search or the add fails because Radarr/Sonarr can't be reached, doesn't answer in time or reports a server error (most often its metadata server Servarr/SkyHook is down, e.g. `Http request timed out`), the bot now says what's wrong and asks: `0` cancels, `1` tries again automatically. The bot retries every `REQUEST_RETRY_INTERVAL` seconds (default 300) for up to `REQUEST_RETRY_WINDOW` seconds (default 86400 = 24 h).
+  - Failed add: once it works, the title is added monitored with a search, so Radarr/Sonarr grab the best release of the quality profile on their own, and the requester is told. A title that the timed-out attempt added after all is monitored and searched instead; one that is downloaded by now is reported as available.
+  - Failed search: once it works, the bot searches again. A single clear match (a movie, or a show with `s2`) is requested right away; otherwise the requester gets the result list or the season question. Nothing found is reported as well.
+  - Errors that won't go away by waiting (wrong API key, validation errors) are reported without the choice. A new search discards an open choice. The same title can only wait once per person. Waiting requests are cancelled, with a message, when the container stops.
+
+### Changed
+- **Clearer error messages** when Radarr/Sonarr's metadata server is down or Radarr/Sonarr doesn't answer in time. Before, the bot only said “not reachable” or passed on the raw error text.
+
 ## 0.10.2
 
 ### Added

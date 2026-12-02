@@ -1,6 +1,6 @@
 # Signal Media Relay
 
-**Version 0.10.2** · [Changelog](CHANGELOG.md) · [Releases](https://github.com/homelabbergod/signal-media-relay/releases) · [Source on GitHub](https://github.com/homelabbergod/signal-media-relay) · Docker image: [`homelabbergod/signal-media-relay`](https://hub.docker.com/r/homelabbergod/signal-media-relay)
+**Version 0.11.0** · [Changelog](CHANGELOG.md) · [Releases](https://github.com/homelabbergod/signal-media-relay/releases) · [Source on GitHub](https://github.com/homelabbergod/signal-media-relay) · Docker image: [`homelabbergod/signal-media-relay`](https://hub.docker.com/r/homelabbergod/signal-media-relay)
 
 Announces new movies and episodes from **Sonarr/Radarr** (or **Jellyfin**) in a **Signal group**. Group members can request movies and shows right from the chat.
 
@@ -111,6 +111,10 @@ Bot:  ⬇️ Downloading: Example.Show.S02.1080p.WEB-DL-GRP
 - **No matching release yet** (e.g. a movie that isn't out): the bot monitors the title, and Radarr/Sonarr download it as soon as a release shows up.
 - **Nothing picked within 10 minutes:** a title the bot added for the list is removed again (files are never deleted), and the bot says so. The same happens for open lists when the container stops (update, restart).
 - A title only counts towards the daily limit once something was grabbed or monitored.
+- **Radarr/Sonarr down:** this happens most often when their metadata server (Servarr) has an outage. If the search or the add fails because Radarr/Sonarr can't be reached, doesn't answer in time or reports a server error, the bot says so and asks: `0` cancels the request, `1` lets the bot try again every 5 minutes (`REQUEST_RETRY_INTERVAL`, for up to `REQUEST_RETRY_WINDOW`, default 24 h).
+  - **The add failed:** once it works, the title is added monitored with a search. Radarr/Sonarr then download the best release of the quality profile on their own, and the bot tells the requester.
+  - **The search failed:** once it works, the bot searches again. A single clear match (a movie, or a show with `s2`) is requested right away as above. Otherwise the requester gets the result list or the season question, then the usual flow follows. Nothing found: the bot says so.
+  - Errors that won't go away by waiting (wrong API key, validation errors) are reported without the choice. Waiting requests only live in memory: a restart cancels them, and the bot says so.
 
 | Command | What it does |
 |---|---|
@@ -146,6 +150,8 @@ All options are commented in [`docker-compose.yml`](docker-compose.yml) and in t
 | `REQUEST_ADMINS` | – | Numbers/UUIDs (from `!id`) with extra rights |
 | `REQUEST_GROUP` | – | Optional second group (`group.…`) for `!request`. Announcements stay in `SIGNAL_RECIPIENT`; commands there are then ignored. The bot account must be a member of both groups. |
 | `SELECTION_TTL_SECONDS` | `600` | How long a bot list stays valid; an unpicked release list then removes its title again |
+| `REQUEST_RETRY_INTERVAL` | `300` | Seconds between attempts for a request that waits for Radarr/Sonarr (`!request 1` after an outage) |
+| `REQUEST_RETRY_WINDOW` | `86400` | Give up on a waiting request after this many seconds (24 h) |
 
 Changes take effect with `docker compose up -d`. A plain `restart` keeps the old values.
 
@@ -166,6 +172,7 @@ Changes take effect with `docker compose up -d`. A plain `restart` keeps the old
 | *Test* fails behind gluetun | Set `FIREWALL_OUTBOUND_SUBNETS` on gluetun to your LAN |
 | `!request` gets no answer | The log must show `Signal receiver connected`, and signal-api needs `MODE=json-rpc` |
 | "not set up correctly" | The quality profile or root folder was not found. The log lists the available ones. |
+| "metadata server (Servarr) isn't answering" / `Http request timed out` in Radarr | An outage at Servarr (e.g. HTTP 521 in Radarr's update check), not in your setup. Answer `!request 1` and the bot requests the title once it works again. |
 
 ## Development
 
