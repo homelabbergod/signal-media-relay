@@ -27,9 +27,10 @@ Python standard library only, no dependencies.
 
 from __future__ import annotations
 
-__version__ = "0.11.1"
+__version__ = "0.12.0"
 
 import base64
+import datetime
 import binascii
 import difflib
 import hashlib
@@ -194,7 +195,7 @@ MESSAGES: dict[str, dict[str, str]] = {
                   "!grab <no.> – download a release from the list (nothing is downloaded before)\n"
                   "!more – next releases of the list\n"
                   "No matching release yet? Then it is downloaded automatically once one is available.\n"
-                  "Shows: whole seasons only – the bot asks which season (0 = all) "
+                  "Shows: whole seasons only – the bot asks which season (0 = all, A = all with the best release) "
                   "or directly: “!request Example Show s2”\n"
                   "!request movie <title> / !request show <title> – movies only / shows only\n"
                   "Tip: add the year, e.g. “!request Example Movie 2021”\n"
@@ -235,6 +236,8 @@ MESSAGES: dict[str, dict[str, str]] = {
         # shows / seasons
         "which_season_q": "📺 **{label}** – which season?",
         "all_seasons_item": "0. All seasons",
+        "auto_seasons_item": "A. All seasons automatically – the release with the most points for each",
+        "auto_reply": " – for A: “!request A”",
         "season_item": "{n}. Season {n}",
         "episodes_count": " ({count} episodes)",
         "season_available": " ✔️ available",
@@ -296,6 +299,26 @@ MESSAGES: dict[str, dict[str, str]] = {
         "similar_releases": "🔍 “{name}” doesn't exist like that – similar releases for {label}:",
         "release_not_found": "🔍 The indexers don't have “{name}” (any more){checked}.",
         "checked": " (checked: {titles})",
+        "episodes_downloading": ("⬇️ **Downloading:** {episodes} from “{group}” for {label}\n"
+                                 "There is no season pack – these are the single episodes of the same release. "
+                                 "They will be announced {where} once they're done."),
+        "episodes_missing": "\n🔍 Not at the indexers: {episodes}",
+        "episodes_rejected": "\n⛔ Don't match the quality profile (or already there), not downloaded: {episodes}",
+        "episodes_failed": "\n⚠️ Could not be downloaded: {episodes}",
+        "episodes_unaired": "\n📅 Not out yet: {episodes} – Sonarr downloads them once they air.",
+        "fill_q": ("📭 Episodes of {label} that are already out are still missing: {episodes}\n"
+                   "Download them from other releases?"),
+        "fill_items": ("0. Don't download\n1. Manually – one release list per episode\n"
+                       "2. Automatically – for each episode the release with the most points"),
+        "fill_expired": "⌛ The question about the missing episodes has expired.",
+        "fill_declined": "👍 OK, the missing episodes of {label} are not downloaded from other releases.",
+        "fill_searching": "🔎 Searching {episodes} one by one at the indexers … (may take a while)",
+        "fill_done": "⬇️ **Downloading:** {label}\n{lines}\nThey will be announced {where} once they're done.",
+        "fill_none": ("📭 No matching release right now for {episodes} of {label} – Sonarr downloads them "
+                      "automatically once one shows up."),
+        "episode_suffix": " – {episode}",
+        "episodes_none_approved": ("⛔ “{group}” has no season pack for {label}, and its single episodes don't match "
+                                   "the quality profile (or are already there): {episodes}"),
         # Radarr/Sonarr errors
         "arr_forbidden": "⚠️ {arr} denies access (wrong API key?) – please tell an admin.",
         "arr_error": "⚠️ {arr} reports an error: {reason}",
@@ -355,7 +378,7 @@ MESSAGES: dict[str, dict[str, str]] = {
                   "!grab <Nr> – Release aus der Liste laden (vorher wird nichts geladen)\n"
                   "!mehr – weitere Releases der Liste\n"
                   "Noch kein passendes Release? Dann wird automatisch geladen, sobald eins verfügbar ist.\n"
-                  "Serien: nur ganze Staffeln – der Bot fragt nach der Staffel (0 = alle) "
+                  "Serien: nur ganze Staffeln – der Bot fragt nach der Staffel (0 = alle, A = alle mit dem besten Release) "
                   "oder direkt: „!request Beispielserie s2“\n"
                   "!request film <Titel> / !request serie <Titel> – nur Filme / nur Serien\n"
                   "Tipp: Jahr anhängen, z. B. „!request Beispielfilm 2021“\n"
@@ -395,6 +418,8 @@ MESSAGES: dict[str, dict[str, str]] = {
         "seasons_count": "{count} Staffeln",
         "which_season_q": "📺 **{label}** – welche Staffel?",
         "all_seasons_item": "0. Alle Staffeln",
+        "auto_seasons_item": "A. Alle Staffeln automatisch – je Staffel das Release mit den meisten Punkten",
+        "auto_reply": " – für A: „!request A“",
         "season_item": "{n}. Staffel {n}",
         "episodes_count": " ({count} Folgen)",
         "season_available": " ✔️ vorhanden",
@@ -455,6 +480,26 @@ MESSAGES: dict[str, dict[str, str]] = {
         "similar_releases": "🔍 „{name}“ gibt es so nicht – ähnliche Releases für {label}:",
         "release_not_found": "🔍 „{name}“ haben die Indexer nicht (mehr){checked}.",
         "checked": " (geprüft: {titles})",
+        "episodes_downloading": ("⬇️ **Wird geladen:** {episodes} von „{group}“ für {label}\n"
+                                 "Ein Staffelpaket gibt es nicht – das sind die einzelnen Folgen desselben Releases. "
+                                 "Sobald sie fertig sind, werden sie {where} angekündigt."),
+        "episodes_missing": "\n🔍 Nicht bei den Indexern: {episodes}",
+        "episodes_rejected": "\n⛔ Passen nicht zum Qualitätsprofil (oder schon vorhanden), nicht geladen: {episodes}",
+        "episodes_failed": "\n⚠️ Konnte nicht geladen werden: {episodes}",
+        "episodes_unaired": "\n📅 Noch nicht erschienen: {episodes} – Sonarr lädt sie, sobald sie erscheinen.",
+        "fill_q": ("📭 Von {label} fehlen noch Folgen, die schon erschienen sind: {episodes}\n"
+                   "Aus anderen Releases nachladen?"),
+        "fill_items": ("0. Nicht nachladen\n1. Manuell – je Folge eine Release-Liste\n"
+                       "2. Automatisch – je Folge das Release mit den meisten Punkten"),
+        "fill_expired": "⌛ Die Frage zu den fehlenden Folgen ist abgelaufen.",
+        "fill_declined": "👍 Gut, die fehlenden Folgen von {label} werden nicht aus anderen Releases nachgeladen.",
+        "fill_searching": "🔎 Suche {episodes} einzeln bei den Indexern … (kann etwas dauern)",
+        "fill_done": "⬇️ **Wird nachgeladen:** {label}\n{lines}\nSobald sie fertig sind, werden sie {where} angekündigt.",
+        "fill_none": ("📭 Für {episodes} von {label} gibt es gerade kein passendes Release – Sonarr lädt sie "
+                      "automatisch, sobald eins auftaucht."),
+        "episode_suffix": " – {episode}",
+        "episodes_none_approved": ("⛔ Von „{group}“ gibt es für {label} kein Staffelpaket, und die einzelnen Folgen "
+                                   "passen nicht zum Qualitätsprofil (oder sind schon da): {episodes}"),
         "arr_forbidden": "⚠️ {arr} verweigert den Zugriff (API-Key falsch?) – bitte Admin Bescheid geben.",
         "arr_error": "⚠️ {arr} meldet einen Fehler: {reason}",
         "arr_unreachable": "⚠️ {arr} ist gerade nicht erreichbar. Bitte später nochmal versuchen.",
@@ -1584,6 +1629,10 @@ class ArrClient:
         movie["monitored"] = True
         self.call("PUT", f"/movie/{movie_id}", movie)
 
+    def episodes(self, series_id: int, season: int) -> list[dict]:
+        return [e for e in _list(self.call("GET", f"/episode?seriesId={series_id}&seasonNumber={season}"))
+                if isinstance(e, dict)]
+
     def monitor_episodes(self, series_id: int, episode_ids: list[int]) -> None:
         """Monitor single episodes (and the show) without a search – after grabbing a single-episode release."""
         series = self.series(series_id)
@@ -1741,8 +1790,11 @@ class Selection:
     seasons: list[int] = field(default_factory=list)   # shows: seasons still to offer after the current one
     season: int | None = None                           # season of the current list (shows)
     episode_id: int | None = None                       # !release of a single episode
+    episode_no: int | None = None                       # number of that episode, if known (for the texts)
+    episode_queue: list[tuple[int, int]] = field(default_factory=list)   # fill-in: (number, id) still to offer
     added_now: bool = False      # added by the bot for this selection -> removed again if nothing is picked
     mandatory: bool = False      # from !request: no matching release -> monitor, Radarr/Sonarr load it later
+    auto: bool = False           # "A" in the season question: grab the highest-scoring release, no list
     committed: bool = False      # something was grabbed or monitored -> the title stays
     releases: list[dict] = field(default_factory=list)   # all visible releases (up to MAX_RELEASES_KEPT)
     shown: int = 0               # how many of them were sent so far ("!more" sends the next page)
@@ -1830,6 +1882,12 @@ def _rejection(release: dict) -> str:
     return _clean(first.get("reason") if isinstance(first, dict) else first, 120) or t("rejected_default")
 
 
+def _score(release: dict) -> int:
+    """Custom format score of the quality profile (0 if Radarr/Sonarr didn't send one)."""
+    score = release.get("customFormatScore")
+    return score if isinstance(score, int) and not isinstance(score, bool) else 0
+
+
 def _release_lines(index: int, release: dict) -> str:
     quality = _clean(_dict(_dict(release.get("quality")).get("quality")).get("name"), 30)
     score = release.get("customFormatScore")
@@ -1857,6 +1915,68 @@ def _release_hint(item: dict) -> str:
 
 
 _RELEASE_JUNK = re.compile(r"\.(mkv|mp4|avi|m4v|ts|wmv|nzb|torrent)$", re.IGNORECASE)
+
+
+# "S01" in a season pack name / "S01E01", "S01E01E02", "S01E01-E02", "S01E01-02" in an episode release name
+_SEASON_TOKEN = re.compile(r"(?<![a-z0-9])S(\d{1,3})(?![a-z0-9])", re.IGNORECASE)
+_EPISODE_TOKEN = re.compile(r"(?<![a-z0-9])S(\d{1,3})(E\d{1,4}(?:-?E?\d{1,4})*)(?![a-z0-9])", re.IGNORECASE)
+
+
+def _episode_numbers(token: str) -> list[int]:
+    """Episode numbers of "E01", "E01E02", "E01-E03" (a range), "E01-03"."""
+    nums = [int(n) for n in re.findall(r"\d+", token)]
+    if "-" in token and len(nums) == 2 and 0 < nums[1] - nums[0] < 100:
+        return list(range(nums[0], nums[1] + 1))
+    return nums
+
+
+def _episodes_of_pack(name: str, season: int, releases: list[dict]) -> list[tuple[bool, list[int], dict]]:
+    """Single-episode releases that belong to the season pack `name`: the same name with "S01" replaced by
+    "S01E05" (an episode title after the number or a short indexer suffix at the end are allowed).
+    Returns (exact name, episode numbers, release)."""
+    pack = next((m for m in _SEASON_TOKEN.finditer(name) if int(m.group(1)) == season), None)
+    if pack is None:
+        return []
+    before, after = _norm(name[:pack.start()]), _norm(name[pack.end():])
+    if not after:
+        return []
+    found = []
+    for release in releases:
+        title = str(release.get("title") or "")
+        m = _EPISODE_TOKEN.search(title)
+        if release.get("fullSeason") or m is None or int(m.group(1)) != season or _norm(title[:m.start()]) != before:
+            continue
+        rest = _norm(title[m.end():])
+        exact = rest == after
+        if exact or rest.endswith(after) or (rest.startswith(after) and len(rest) - len(after) <= 15):
+            numbers = _episode_numbers(m.group(2))
+            if numbers:
+                found.append((exact, numbers, release))
+    return found
+
+
+def _parse_utc(value) -> float | None:
+    """Sonarr's "2024-03-01T20:00:00Z" as a timestamp; None if missing or unreadable."""
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        return datetime.datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+
+
+def _fmt_episodes(season: int, numbers) -> str:
+    """S01E01–E04, E06, E09"""
+    numbers = sorted(set(numbers))
+    parts, i = [], 0
+    while i < len(numbers):
+        j = i
+        while j + 1 < len(numbers) and numbers[j + 1] == numbers[j] + 1:
+            j += 1
+        part = f"E{numbers[i]:02d}" + (f"–E{numbers[j]:02d}" if j > i else "")
+        parts.append(part)
+        i = j + 1
+    return (f"S{season:02d}" + ", ".join(parts)) if parts else ""
 
 
 def _clean_release_name(text: str) -> str:
@@ -1888,6 +2008,8 @@ class RequestService:
         self._season_lists: dict[str, tuple[float, Candidate, list[int]]] = {}    # season question for shows
         self._release_lists: dict[str, Selection] = {}                           # for "!grab <no.>"
         self._retry_offers: dict[str, tuple[float, WaitingRequest]] = {}         # "0 = cancel, 1 = retry"
+        # missing episodes after "!release <pack>": (expires, title, season, [(number, episode id)])
+        self._fill_offers: dict[str, tuple[float, Candidate, int, list[tuple[int, int]]]] = {}
         self._waiting: list[WaitingRequest] = []                                 # retried in the background
         self._members: tuple[float, frozenset[str]] = (0.0, frozenset())
         # _throttle runs on the receiver thread, _prune on the worker thread – they share these dicts
@@ -1992,7 +2114,9 @@ class RequestService:
             quote = _dict(message.get("quote"))
             quoted_bot = SIGNAL_NUMBER in (quote.get("authorNumber"), quote.get("author"))
             hint = _LIST_HINT.search(str(quote.get("text") or ""))
-            if not (text.isdigit() and quoted_bot and hint):
+            auto = (text.lower() == "a" and hint is not None and hint.group(1) == "!request"
+                    and t("auto_seasons_item") in str(quote.get("text") or ""))
+            if not ((text.isdigit() or auto) and quoted_bot and hint):
                 return None
             text = f"{hint.group(1)} {text}"
 
@@ -2041,7 +2165,7 @@ class RequestService:
         """Clean up expired selection lists and old counters (otherwise memory slowly grows)."""
         now = time.time()
         # one hour of grace, so "list expired" can still be reported
-        for store in (self._pending, self._last_title, self._season_lists, self._retry_offers):
+        for store in (self._pending, self._last_title, self._season_lists, self._retry_offers, self._fill_offers):
             for key in [k for k, v in store.items() if v[0] < now - 3600]:
                 del store[key]
         self._expire_selections()
@@ -2158,11 +2282,15 @@ class RequestService:
         elif word == "!id":
             self._cmd_id(cmd)
         elif word == "!request":
-            if args.isdigit() and (self._season_choice(cmd, int(args)) or self._retry_choice(cmd, int(args))):
+            if args.isdigit() and (self._season_choice(cmd, int(args)) or self._retry_choice(cmd, int(args))
+                                   or self._fill_choice(cmd, int(args))):
+                return
+            if args.lower() == "a" and self._season_choice(cmd, 0, auto=True):
                 return
             if not args.isdigit():
                 self._season_lists.pop(cmd.sender, None)   # new search: the old season question no longer applies
                 self._retry_offers.pop(cmd.sender, None)
+                self._fill_offers.pop(cmd.sender, None)
             season = None
             match = _SEASON_SUFFIX.search(" " + args)
             if match:
@@ -2275,6 +2403,7 @@ class RequestService:
         self._pending[cmd.sender] = (time.time() + SELECTION_TTL_SECONDS, shown)
         self._season_lists.pop(cmd.sender, None)      # a new result list replaces an open season question
         self._retry_offers.pop(cmd.sender, None)      # ... and an open retry question
+        self._fill_offers.pop(cmd.sender, None)       # ... and an open question about missing episodes
         lines = ([header] if header else []) + [t("results", query=_plain(found.query))]
         lines += [f"{i}. {c.label(details=True)}" + (t("already_there") if c.exists else "")
                   for i, c in enumerate(shown, 1)]
@@ -2326,6 +2455,7 @@ class RequestService:
                     header: str = "") -> None:
         self._season_lists[cmd.sender] = (time.time() + SELECTION_TTL_SECONDS, cand, numbers)
         self._retry_offers.pop(cmd.sender, None)
+        self._fill_offers.pop(cmd.sender, None)
         lines = ([header] if header else []) + [t("which_season_q", label=cand.label()), t("all_seasons_item")]
         for n in numbers:
             season = info.get(n, {})
@@ -2336,11 +2466,14 @@ class RequestService:
             elif cand.exists and season.get("monitored"):
                 line += t("season_requested")
             lines.append(line)
-        lines += ["", t("reply_with", action="!request", hint="", minutes=SELECTION_TTL_SECONDS // 60 or 1)]
+        lines += [t("auto_seasons_item"), "",
+                  t("reply_with", action="!request", hint="", minutes=SELECTION_TTL_SECONDS // 60 or 1)
+                  + t("auto_reply")]
         self._reply(cmd, "\n".join(lines), poster=cand.poster())
 
-    def _season_choice(self, cmd: Command, choice: int) -> bool:
-        """'!request <no.>' after a season question. False = no matching season question open."""
+    def _season_choice(self, cmd: Command, choice: int, auto: bool = False) -> bool:
+        """'!request <no.>' after a season question. False = no matching season question open.
+        auto=True ('!request A'): all seasons, each with its highest-scoring release, without lists."""
         expires, cand, numbers = self._season_lists.get(cmd.sender, (0.0, None, []))
         if cand is None or (choice != 0 and choice not in numbers):
             return False
@@ -2348,10 +2481,11 @@ class RequestService:
         if time.time() > expires:
             self._reply(cmd, t("season_list_expired"))
             return True
-        self._add_series(cmd, cand, set(numbers) if choice == 0 else {choice}, numbers)
+        self._add_series(cmd, cand, set(numbers) if choice == 0 else {choice}, numbers, auto=auto)
         return True
 
-    def _add_series(self, cmd: Command, cand: Candidate, chosen: set[int], numbers: list[int]) -> None:
+    def _add_series(self, cmd: Command, cand: Candidate, chosen: set[int], numbers: list[int],
+                    auto: bool = False) -> None:
         info: dict[int, dict] = {}
         if cand.exists:
             _, info = self._season_overview(cand)
@@ -2392,7 +2526,7 @@ class RequestService:
             added_now = True
             cand.client.wait_for_episodes(_to_int(cand.item.get("id")) or 0)
         todo = [n for n in sorted(chosen) if not self._season_complete(info.get(n, {}))]
-        self._offer(Selection(cmd, cand, seasons=todo, added_now=added_now, mandatory=True))
+        self._offer(Selection(cmd, cand, seasons=todo, added_now=added_now, mandatory=True, auto=auto))
 
     def _add_failed(self, cmd: Command, cand: Candidate, exc: ArrError, *, retry: bool = False,
                     seasons: set[int] | None = None) -> None:
@@ -2628,8 +2762,8 @@ class RequestService:
         self._offer(Selection(cmd, cand, seasons=[season] if season is not None else [], added_now=added_now))
 
     def _search_releases(self, cmd: Command, cand: Candidate, season: int | None,
-                         episode_id: int | None = None) -> list[dict] | None:
-        what = cand.label() + (t("season_suffix", n=season) if season is not None and not episode_id else "")
+                         episode_id: int | None = None, what: str = "") -> list[dict] | None:
+        what = what or cand.label() + (t("season_suffix", n=season) if season is not None and not episode_id else "")
         self._reply(cmd, t("searching_releases", what=what))
         item_id = _to_int(cand.item.get("id"))
         if not item_id:
@@ -2648,6 +2782,9 @@ class RequestService:
         that match the quality profile. No matching release (mandatory): monitor, so Radarr/Sonarr
         download it on their own as soon as one shows up."""
         cmd, cand = sel.cmd, sel.cand
+        if sel.episode_queue:
+            self._offer_episodes(sel)
+            return
         while True:
             if not cand.is_movie:
                 if not sel.seasons:
@@ -2659,6 +2796,15 @@ class RequestService:
                 self._close(sel)
                 return
             packs = [r for r in releases if cand.is_movie or r.get("fullSeason")]
+            if sel.auto:
+                # Only releases that match the quality profile – also for admins, nobody checks the pick.
+                # Most points wins; on a tie the first one, i.e. Radarr/Sonarr's own order.
+                approved = [r for r in packs if r.get("approved")]
+                if approved:
+                    if not self._grab(cmd, sel, max(approved, key=_score), next_list=False):
+                        self._close(sel)   # the requester was told why (e.g. daily limit)
+                        return
+                    continue
             visible = [r for r in packs if self._is_admin(cmd) or r.get("approved")]
             if visible:
                 self._present(sel, visible)
@@ -2712,6 +2858,8 @@ class RequestService:
         sel.expires = time.time() + SELECTION_TTL_SECONDS
         total = len(sel.releases)
         season_txt = t("season_suffix", n=sel.season) if sel.season is not None and not sel.episode_id else ""
+        if sel.episode_no is not None:
+            season_txt = t("episode_suffix", episode=_fmt_episodes(sel.season or 0, [sel.episode_no]))
         if start == 0 and sel.header:
             header = sel.header
         else:
@@ -2831,7 +2979,8 @@ class RequestService:
             return
         self._grab(cmd, sel, sel.releases[choice - 1])
 
-    def _grab(self, cmd: Command, sel: Selection, release: dict) -> bool:
+    def _grab(self, cmd: Command, sel: Selection, release: dict, next_list: bool = True) -> bool:
+        """next_list=False: the caller offers the next season itself (automatic choice)."""
         cand = sel.cand
         title = _plain(_clean(release.get("title"), 120))
         if not release.get("approved") and not self._is_admin(cmd):
@@ -2855,7 +3004,7 @@ class RequestService:
         override = "" if release.get("approved") else t("admin_override")
         self._reply(cmd, t("downloading", title=title, label=cand.label(), override=override,
                            where=self._where(cmd)))
-        if sel.seasons:   # "0 = all seasons": next season's list
+        if (sel.seasons or sel.episode_queue) and next_list:   # "0 = all seasons" / missing episodes: next list
             sel.cmd = cmd
             self._offer(sel)
         return True
@@ -2875,6 +3024,154 @@ class RequestService:
                 cand.client.monitor_seasons(item_id, {sel.season}, search=False)
         except ArrError as exc:
             log.warning("Could not monitor %s after the grab: %s", cand.label(), exc.user_msg)
+
+    def _grab_episodes(self, cmd: Command, sel: Selection, episodes: list[tuple[bool, list[int], dict]],
+                       group: str) -> bool:
+        """Grab the single episodes of a season pack name (one release per episode; preferred: the exact name,
+        then more points, then more seeders). Only releases that match the profile – there is no list
+        to look at, not even for admins. Then the season is monitored without a search, like after a pack."""
+        cand, season = sel.cand, sel.season or 0
+
+        def rank(entry: tuple[bool, list[int], dict]) -> tuple:
+            exact, _, release = entry
+            return (not exact, -_score(release), -(_to_int(release.get("seeders")) or 0))
+
+        chosen, covered = [], set()
+        for _, numbers, release in sorted((e for e in episodes if e[2].get("approved")), key=rank):
+            if not set(numbers) <= covered:
+                chosen.append((numbers, release))
+                covered |= set(numbers)
+        rejected = {n for _, numbers, release in episodes if not release.get("approved") for n in numbers} - covered
+        if not chosen:
+            self._reply(cmd, t("episodes_none_approved", group=group, label=cand.label() + t("season_suffix", n=season),
+                               episodes=_fmt_episodes(season, rejected)))
+            return False
+        if self._limit_reached(cmd, cand.key):
+            return False
+        grabbed, failed, error = set(), set(), ""
+        for numbers, release in sorted(chosen, key=lambda c: c[0]):
+            try:
+                cand.client.grab(release)
+                grabbed |= set(numbers)
+            except ArrError as exc:
+                failed |= set(numbers)
+                error = error or exc.user_msg
+        if not grabbed:
+            self._reply(cmd, error)
+            return False
+        self._monitor_after_grab(sel)
+        self._commit(cmd, sel)
+        log.info("Episodes grabbed by %s: %s %s (%s)", _mask_number(cmd.sender), cand.label(),
+                 _fmt_episodes(season, grabbed), group)
+        # The season's episodes in Sonarr: which ones are out but still missing, which ones aren't out yet
+        aired: dict[int, int] = {}   # number -> episode id (out, no file yet)
+        unaired: set[int] = set()
+        try:
+            now = time.time()
+            for ep in cand.client.episodes(_to_int(cand.item.get("id")) or 0, season):
+                number, ep_id = _to_int(ep.get("episodeNumber")), _to_int(ep.get("id"))
+                if not number or not ep_id or ep.get("hasFile"):
+                    continue
+                aired_at = _parse_utc(ep.get("airDateUtc"))
+                if aired_at is not None and aired_at <= now:
+                    aired[number] = ep_id
+                else:
+                    unaired.add(number)
+        except ArrError as exc:
+            log.warning("Episodes of %s not readable: %s", cand.label(), exc.user_msg)
+        missing = set(aired) - grabbed - failed - rejected
+        text = t("episodes_downloading", episodes=_fmt_episodes(season, grabbed), group=group,
+                 label=cand.label(), where=self._where(cmd))
+        for key, numbers in (("episodes_failed", failed), ("episodes_rejected", rejected),
+                             ("episodes_missing", missing), ("episodes_unaired", unaired - grabbed)):
+            if numbers:
+                text += t(key, episodes=_fmt_episodes(season, numbers))
+        self._reply(cmd, text)
+        fill = sorted((n, ep_id) for n, ep_id in aired.items() if n not in grabbed)
+        if fill:
+            self._ask_fill(cmd, cand, season, fill)
+        return True
+
+    # -- Missing episodes: download them from other releases? ------------------------------- #
+    def _ask_fill(self, cmd: Command, cand: Candidate, season: int, fill: list[tuple[int, int]]) -> None:
+        self._fill_offers[cmd.sender] = (time.time() + SELECTION_TTL_SECONDS, cand, season, fill)
+        self._season_lists.pop(cmd.sender, None)
+        self._retry_offers.pop(cmd.sender, None)
+        self._reply(cmd, "\n".join([
+            t("fill_q", label=cand.label(), episodes=_fmt_episodes(season, [n for n, _ in fill])),
+            t("fill_items"), "",
+            t("reply_with", action="!request", hint="", minutes=SELECTION_TTL_SECONDS // 60 or 1)]))
+
+    def _fill_choice(self, cmd: Command, choice: int) -> bool:
+        """'!request 0|1|2' after the question about missing episodes. False = no such question open."""
+        expires, cand, season, fill = self._fill_offers.get(cmd.sender, (0.0, None, 0, []))
+        if cand is None or choice not in (0, 1, 2):
+            return False
+        self._fill_offers.pop(cmd.sender, None)
+        if time.time() > expires:
+            self._reply(cmd, t("fill_expired"))
+        elif choice == 0:
+            self._reply(cmd, t("fill_declined", label=cand.label()))
+        else:
+            # The title is already committed (episodes were grabbed): nothing to clean up afterwards
+            sel = Selection(cmd, cand, season=season, episode_queue=list(fill), auto=choice == 2, committed=True)
+            self._offer(sel)
+        return True
+
+    def _offer_episodes(self, sel: Selection) -> None:
+        """Missing episodes one by one. Manually: one release list per episode (single episodes only, members:
+        profile matches only). Automatically: per episode the approved release with the most points, one
+        summary at the end. Without a matching release the episode is left to Sonarr (the season is monitored)."""
+        cmd, cand, season = sel.cmd, sel.cand, sel.season or 0
+        item_id = _to_int(cand.item.get("id")) or 0
+        if sel.auto:
+            self._reply(cmd, t("fill_searching", episodes=_fmt_episodes(season, [n for n, _ in sel.episode_queue])))
+        grabbed: list[str] = []
+        none: list[int] = []
+        while sel.episode_queue:
+            number, ep_id = sel.episode_queue.pop(0)
+            sel.episode_id, sel.episode_no = ep_id, number
+            what = _fmt_episodes(season, [number])
+            if sel.auto:
+                try:
+                    releases = cand.client.releases(item_id, season, ep_id)
+                except ArrError as exc:
+                    self._reply(cmd, exc.user_msg)
+                    break
+            else:
+                releases = self._search_releases(cmd, cand, season, ep_id, what=cand.label() + t(
+                    "episode_suffix", episode=what))
+                if releases is None:
+                    break
+            singles = [r for r in releases if not r.get("fullSeason")]
+            if sel.auto:
+                approved = [r for r in singles if r.get("approved")]
+                if not approved:
+                    none.append(number)
+                    continue
+                if self._limit_reached(cmd, cand.key):
+                    break
+                best = max(approved, key=_score)
+                try:
+                    cand.client.grab(best)
+                except ArrError as exc:
+                    self._reply(cmd, exc.user_msg)
+                    none.append(number)
+                    continue
+                self._monitor_after_grab(sel)
+                log.info("Missing episode grabbed by %s: %s %s", _mask_number(cmd.sender), cand.label(), what)
+                grabbed.append(f"{what}: {_plain(_clean(best.get('title'), 100))}")
+                continue
+            visible = [r for r in singles if self._is_admin(cmd) or r.get("approved")]
+            if visible:
+                self._present(sel, visible)
+                return
+            self._reply(cmd, t("fill_none", episodes=what, label=cand.label()))
+        if grabbed:
+            self._reply(cmd, t("fill_done", label=cand.label(), lines="\n".join(grabbed), where=self._where(cmd)))
+        if none:
+            self._reply(cmd, t("fill_none", episodes=_fmt_episodes(season, none), label=cand.label()))
+        self._close(sel)
 
     # -- !release <release name> --------------------------------------------------------- #
     def _cmd_release(self, cmd: Command, args: str) -> None:
@@ -2979,6 +3276,16 @@ class RequestService:
                 if added_now:
                     log.info("Added for !release (unmonitored until grabbed): %s", cand.label())
                 if not self._grab(cmd, sel, release):
+                    self._rollback(cand, added_now)
+                return
+            # A season pack that doesn't exist as such: the single episodes of the same release instead
+            episodes = _episodes_of_pack(name, season, releases) if kind == "sonarr" and episode is None else []
+            if episodes:
+                self._last_title[cmd.sender] = (time.time() + 3600, cand)
+                if added_now:
+                    log.info("Added for !release (unmonitored until grabbed): %s", cand.label())
+                group = _clean(info.get("releaseGroup"), 40) or name.rpartition("-")[2] or name
+                if not self._grab_episodes(cmd, sel, episodes, _plain(group)):
                     self._rollback(cand, added_now)
                 return
             # Not exactly there, but very similar releases (typo, other group/quality)?

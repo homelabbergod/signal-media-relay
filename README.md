@@ -1,6 +1,6 @@
 # Signal Media Relay
 
-**Version 0.11.1** · [Changelog](CHANGELOG.md) · [Releases](https://github.com/homelabbergod/signal-media-relay/releases) · [Source on GitHub](https://github.com/homelabbergod/signal-media-relay) · Docker image: [`homelabbergod/signal-media-relay`](https://hub.docker.com/r/homelabbergod/signal-media-relay)
+**Version 0.12.0** · [Changelog](CHANGELOG.md) · [Releases](https://github.com/homelabbergod/signal-media-relay/releases) · [Source on GitHub](https://github.com/homelabbergod/signal-media-relay) · Docker image: [`homelabbergod/signal-media-relay`](https://hub.docker.com/r/homelabbergod/signal-media-relay)
 
 Announces new movies and episodes from **Sonarr/Radarr** (or **Jellyfin**) in a **Signal group**. Group members can request movies and shows right from the chat.
 
@@ -94,6 +94,7 @@ Bot:  📺 Example Show (2022) – which season?
       0. All seasons
       1. Season 1 (9 episodes) ✔️ available
       2. Season 2 (10 episodes)
+      A. All seasons automatically – the release with the most points for each
 Ben:  2                      (reply to the list, or: !request 2)
 Bot:  📦 Releases for 📺 Example Show (2022) – Season 2:
       1. Example.Show.S02.1080p.WEB-DL-GRP
@@ -107,7 +108,7 @@ Bot:  ⬇️ Downloading: Example.Show.S02.1080p.WEB-DL-GRP
 **Picking a release is mandatory.** Nothing is downloaded until someone picks one, so Radarr/Sonarr never fetch a title twice.
 - The bot adds a new title **unmonitored**. After `!grab` it monitors exactly what was grabbed (the movie or the season), without starting another search.
 - Members only see releases that match the quality profile. Admins also see rejected ones, with the reason.
-- **Shows:** only whole seasons (season packs). With “0 = all seasons” the lists come one season after another. Single episodes work with `!release <release name>`.
+- **Shows:** only whole seasons (season packs). With “0 = all seasons” the lists come one season after another. With “A” (`!request A`) the bot asks nothing more: for each season it grabs the release with the highest custom format score among those that match the quality profile (on a tie, the first one in Sonarr's order). A season without a matching pack is monitored, as below. Single episodes work with `!release <release name>`.
 - **No matching release yet** (e.g. a movie that isn't out): the bot monitors the title, and Radarr/Sonarr download it as soon as a release shows up.
 - **Nothing picked within 10 minutes:** a title the bot added for the list is removed again (files are never deleted), and the bot says so. The same happens for open lists when the container stops (update, restart).
 - A title only counts towards the daily limit once something was grabbed or monitored.
@@ -123,7 +124,7 @@ Bot:  ⬇️ Downloading: Example.Show.S02.1080p.WEB-DL-GRP
 | `!grab <no.>` | Download a release from the bot's list |
 | `!more` / `!mehr` | Next page of a long release list; the numbers continue (`RELEASES_SHOWN` per page, default 8) |
 | `!releases <title>` | Release list only, like *Interactive Search* (shows: `!releases <title> s2`) |
-| `!release <release name>` | Download exactly this release, also a single episode. The title is detected from the name, German release names included. |
+| `!release <release name>` | Download exactly this release, also a single episode. The title is detected from the name, German release names included. A season pack name (`Show.S01.GERMAN.DL.1080p.BluRay.x264-GRP`) that the indexers only have as single episodes loads those episodes instead (`Show.S01E01.GERMAN.DL.1080p.BluRay.x264-GRP`, …). If episodes that are already out are still missing, the bot asks: `0` don't download them, `1` one release list per episode, `2` per episode the release with the most points. |
 | `!id` | Sends you your Signal ID privately, for the admin and allow lists |
 | `!help` / `!hilfe` | Help |
 

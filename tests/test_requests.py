@@ -62,11 +62,11 @@ def dotted(title: str) -> str:
 
 def fake_releases(query: dict) -> list[dict]:
     """Indexer results as Radarr/Sonarr return them from GET /release."""
-    def rel(title, approved, size, quality, protocol="torrent", seeders=50, reason=""):
+    def rel(title, approved, size, quality, protocol="torrent", seeders=50, reason="", score=None):
         return {"guid": f"guid-{title}", "indexerId": 3, "indexer": "TestIndexer", "title": title,
                 "size": size, "quality": {"quality": {"name": quality}}, "approved": approved,
                 "rejections": [] if approved else [reason], "protocol": protocol, "seeders": seeders,
-                "customFormatScore": 1250 if approved else -100,
+                "customFormatScore": score if score is not None else 1250 if approved else -100,
                 "fullSeason": bool(re.search(r"\.S\d+\.", title))}
     if "movieId" in query:
         movie = library[int(query["movieId"][0])]
@@ -81,6 +81,13 @@ def fake_releases(query: dict) -> list[dict]:
                 rel(f"{base}.1080p.BluRay.x264-SPARKS", True, 12 * GB, "Bluray-1080p", "usenet", None),
                 rel(f"{base}.720p.HDTV.x264-LOL", False, 2 * GB, "HDTV-720p",
                     reason="HDTV-720p is not wanted in profile")]
+    if query.get("episodeId") == ["703"]:              # Ep Show S01E03 from other groups
+        return [rel("Ep.Show.S01E03.German.1080p.WEB.x264-AAA", True, GB, "WEBDL-1080p", score=50),
+                rel("Ep.Show.S01E03.German.1080p.WEB.x264-BBB", True, GB, "WEBDL-1080p", score=900),
+                rel("Ep.Show.S01E03.German.2160p.WEB.x264-CCC", False, GB, "WEBDL-2160p", score=9999,
+                    reason="not wanted")]
+    if query.get("episodeId") == ["706"]:              # Ep Show S01E06: nothing that matches the profile
+        return [rel("Ep.Show.S01E06.German.480p.WEB.x264-DDD", False, GB, "WEBDL-480p", reason="not wanted")]
     if "episodeId" in query:
         return [rel("Sample.Show.Origins.S01E02.1080p.WEB-DL-NTb", True, 3 * GB, "WEBDL-1080p")]
     series = library[int(query["seriesId"][0])]
@@ -91,6 +98,23 @@ def fake_releases(query: dict) -> list[dict]:
     episode = rel(f"{base}E01.1080p.WEB-DL-NTb", True, 2 * GB, "WEBDL-1080p")   # single episode, no pack
     if series["title"] == "Twin Seasons" and season == 3:
         return [episode]                               # season still airing: no season pack yet
+    if series["title"] == "Ep Show":                   # no pack from TV4A, only its single episodes
+        tv4a = ".GERMAN.DL.1080p.BluRay.x264-TV4A"
+        return [rel(f"Ep.Show.S01E01{tv4a}", True, GB, "Bluray-1080p", score=100),
+                rel(f"Ep.Show.S01E01{tv4a}-xpost", True, GB, "Bluray-1080p", score=500),   # exact name wins
+                rel(f"Ep.Show.S01E02.Der.Anfang{tv4a}", True, GB, "Bluray-1080p"),         # with episode title
+                rel(f"Ep.Show.S01E03{tv4a}", False, GB, "Bluray-1080p", reason="not wanted"),
+                rel(f"Ep.Show.S01E04E05{tv4a}", True, 2 * GB, "Bluray-1080p"),             # double episode
+                rel("Ep.Show.S01E06.GERMAN.DL.720p.BluRay.x264-TV4A", True, GB, "Bluray-720p"),  # other quality
+                rel("Ep.Show.S01E06.German.DL.1080p.WEB.x264-OTHER", True, GB, "WEBDL-1080p"),   # other group
+                rel("Ep.Show.S01.German.DL.1080p.WEB.x264-OTHER", True, 9 * GB, "WEBDL-1080p")]  # other group's pack
+    if series["title"] == "Auto Show":                 # "A": the approved pack with the most points wins
+        if season == 3:
+            return [episode]
+        return [rel(f"{base}.720p.WEB-AAA", True, 5 * GB, "WEBDL-720p", score=100), episode,
+                rel(f"{base}.2160p.WEB-BBB", True, 40 * GB, "WEBDL-2160p", score=2000),
+                rel(f"{base}.1080p.WEB-CCC", True, 15 * GB, "WEBDL-1080p", score=2000),
+                rel(f"{base}.REMUX-DDD", False, 80 * GB, "Remux-2160p", score=9000, reason="too big")]
     return [rel(f"{base}.1080p.WEB-DL-NTb", True, 20 * GB, "WEBDL-1080p"), episode,
             rel(f"{base}.480p.WEB-XYZ", False, 4 * GB, "WEBDL-480p", reason="WEBDL-480p is not wanted in profile")]
 
@@ -194,6 +218,9 @@ TWIN_SHOW = {"title": "Twin Seasons", "year": 2021, "tvdbId": 9005,
              "seasons": [{"seasonNumber": 1}, {"seasonNumber": 2}, {"seasonNumber": 3}]}
 SONARR_LOOKUP = {"sample movie": [ORIGIN_SHOW], "sample show origins": [ORIGIN_SHOW], "sample show": [SAMPLE_SHOW],
                  "twin seasons": [TWIN_SHOW],
+                 "ep show": [{"title": "Ep Show", "year": 2019, "tvdbId": 9007, "seasons": [{"seasonNumber": 1}]}],
+                 "auto show": [{"title": "Auto Show", "year": 2020, "tvdbId": 9006,
+                                "seasons": [{"seasonNumber": 1}, {"seasonNumber": 2}, {"seasonNumber": 3}]}],
                  "lost show": [{"title": "Lost Show", "year": 2015, "tvdbId": 9030,
                                 "seasons": [{"seasonNumber": 1}, {"seasonNumber": 2}, {"seasonNumber": 3}]}],
                  "lost show two": [{"title": "Lost Show Two", "year": 2016, "tvdbId": 9031,
@@ -209,7 +236,7 @@ SONARR_LOOKUP = {"sample movie": [ORIGIN_SHOW], "sample show origins": [ORIGIN_S
                                       "seasons": [{"seasonNumber": 1}, {"seasonNumber": 2}]}]}
 deletes: list[str] = []
 # Episode statistics the fake Sonarr reports per season once a show is in the library
-SEASON_STATS = {("Sample Show", 1): (9, 9), ("Sample Show", 2): (0, 10)}   # (files, total)
+SEASON_STATS = {("Sample Show", 1): (9, 9), ("Sample Show", 2): (0, 10), ("Ep Show", 1): (0, 6)}   # (files, total)
 puts: list[dict] = []
 commands: list[dict] = []
 episode_monitor: list[dict] = []
@@ -327,7 +354,12 @@ class Fake(BaseHTTPRequestHandler):
                 seasons.append(dict(s, statistics={"episodeFileCount": files, "totalEpisodeCount": total}))
             return self._json(200, dict(show, id=int(m.group(1)), seasons=seasons))
         if sub == "/episode":
-            show = library.get(int(urllib.parse.parse_qs(path.query)["seriesId"][0]), {})
+            query = urllib.parse.parse_qs(path.query)
+            show = library.get(int(query["seriesId"][0]), {})
+            if show.get("title") == "Ep Show" and "seasonNumber" in query:   # E01-E06 out, E07 not yet
+                return self._json(200, [{"id": 700 + n, "seasonNumber": 1, "episodeNumber": n, "hasFile": False,
+                                         "airDateUtc": "2099-01-01T00:00:00Z" if n == 7 else "2020-01-01T00:00:00Z"}
+                                        for n in range(1, 8)])
             return self._json(200, [{"id": 600 + s["seasonNumber"], "seasonNumber": s["seasonNumber"]}
                                     for s in show.get("seasons", [])])
         if sub == "/parse":
@@ -641,6 +673,24 @@ def main() -> int:
                       for c in commands)
               and not any(c.get("seriesId") == twin_id and c.get("seasonNumber") in (1, 2) for c in commands))
 
+        # ---------------- shows: "A" = all seasons, best release automatically ----------------
+        auto = dict(sender=MEMBER11, name="Lena")
+        say("!request Auto Show", **auto)
+        r = expect_reply("which season")
+        check("season question offers 'A' (automatic) with its reply hint",
+              r and "A. All seasons automatically" in r["message"] and "for A: “!request A”" in r["message"])
+        n_grabs = len(grabs)
+        say("!request A", **auto)
+        r1 = expect_reply("Downloading:** Auto.Show.S01")
+        r2 = expect_reply("Downloading:** Auto.Show.S02")
+        r3 = expect_reply("No matching release for 📺 Auto Show (2020) – Season 3")
+        new = [b.get("guid") for _, b in grabs[n_grabs:]]
+        auto_id = next((k for k, v in library.items() if v.get("tvdbId") == 9006), 0)
+        flags = {s["seasonNumber"]: s.get("monitored") for s in library.get(auto_id, {}).get("seasons", [])}
+        check("'!request A' -> per season the approved pack with most points (tie: first), no list, rest monitored",
+              r1 and r2 and r3 and new == ["guid-Auto.Show.S01.2160p.WEB-BBB", "guid-Auto.Show.S02.2160p.WEB-BBB"]
+              and flags == {1: True, 2: True, 3: True} and not expect_reply("Releases for 📺 Auto Show", timeout=1))
+
         # ---------------- !releases / !grab / !release ----------------
         carla = dict(sender=MEMBER3, name="Carla")
         say("!releases Test Movie", **carla)
@@ -724,6 +774,58 @@ def main() -> int:
               and any(v.get("tvdbId") == 9004 for v in library.values())
               and any(b["guid"] == "guid-Der.Grosse.Coup.S01.German.DL.1080p.WEB.x264-NTb" for _, b in grabs))
         check("rollback never deletes files", all("deleteFiles=false" in d for d in deletes))
+
+        # ---------------- !release <season pack> without a pack -> the episodes of the same release ----------------
+        n_grabs, n_commands = len(grabs), len(commands)
+        say("!release Ep.Show.S01.GERMAN.DL.1080p.BluRay.x264-TV4A", **fynn)
+        r = expect_reply("from “TV4A”", timeout=20)
+        new = [b.get("guid") for _, b in grabs[n_grabs:]]
+        ep_id = next((k for k, v in library.items() if v.get("tvdbId") == 9007), 0)
+        flags = {s["seasonNumber"]: s.get("monitored") for s in library.get(ep_id, {}).get("seasons", [])}
+        check("!release season pack that doesn't exist -> single episodes of the same group/quality grabbed",
+              sorted(new) == ["guid-Ep.Show.S01E01.GERMAN.DL.1080p.BluRay.x264-TV4A",
+                              "guid-Ep.Show.S01E02.Der.Anfang.GERMAN.DL.1080p.BluRay.x264-TV4A",
+                              "guid-Ep.Show.S01E04E05.GERMAN.DL.1080p.BluRay.x264-TV4A"])
+        check("... reply lists grabbed, rejected and missing episodes",
+              r and "S01E01–E02, E04–E05" in r["message"] and "not downloaded: S01E03" in r["message"]
+              and "Not at the indexers: S01E06" in r["message"])
+        check("... season monitored afterwards, without a new search",
+              flags == {1: True} and len(commands) == n_commands)
+        check("... episode not out yet is mentioned, not offered",
+              r and "Not out yet: S01E07" in r["message"])
+        r = expect_reply("already out are still missing")
+        check("missing episodes that are out -> question 0/1/2",
+              r and "S01E03, E06" in r["message"] and "0. Don't download" in r["message"]
+              and "2. Automatically" in r["message"] and "“!request <no.>”" in r["message"])
+        n_grabs = len(grabs)
+        say("!request 2", **fynn)
+        r1 = expect_reply("Downloading:** 📺 Ep Show", timeout=20)
+        r2 = expect_reply("No matching release right now for S01E06")
+        new = [b.get("guid") for _, b in grabs[n_grabs:]]
+        check("fill automatically -> per episode the approved release with most points, rest left to Sonarr",
+              r1 and r2 and new == ["guid-Ep.Show.S01E03.German.1080p.WEB.x264-BBB"]
+              and "S01E03: Ep.Show.S01E03.German.1080p.WEB.x264-BBB" in r1["message"])
+
+        say("!release Ep.Show.S01.GERMAN.DL.1080p.BluRay.x264-TV4A", **fynn)
+        expect_reply("already out are still missing", timeout=20)
+        n_grabs = len(grabs)
+        say("!request 1", **fynn)
+        r = expect_reply("Releases for 📺 Ep Show (2019)** – S01E03", timeout=20)
+        check("fill manually -> release list for the first missing episode (single episodes, profile only)",
+              r and "1. Ep.Show.S01E03.German.1080p.WEB.x264-AAA" in r["message"] and "CCC" not in r["message"])
+        say("!grab 2", **fynn)
+        r1 = expect_reply("Downloading:** Ep.Show.S01E03.German.1080p.WEB.x264-BBB")
+        r2 = expect_reply("No matching release right now for S01E06")
+        check("... after the pick: next episode (no matching release -> left to Sonarr)",
+              r1 and r2 and [b.get("guid") for _, b in grabs[n_grabs:]] == ["guid-Ep.Show.S01E03.German.1080p.WEB.x264-BBB"])
+
+        pit = dict(sender="+4900000000077", name="Pit")   # Fynn has hit the spam brake by now
+        say("!release Ep.Show.S01.GERMAN.DL.1080p.BluRay.x264-TV4A", **pit)
+        expect_reply("already out are still missing", timeout=20)
+        n_grabs = len(grabs)
+        say("!request 0", **pit)
+        check("fill: 0 -> nothing more downloaded",
+              expect_reply("are not downloaded from other releases") is not None and len(grabs) == n_grabs)
 
         # ---------------- edge cases (0.8.0) ----------------
         g = dict(sender=MEMBER7, name="Gina")

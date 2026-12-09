@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.12.0
+
+### Added
+- **“A = all seasons automatically”** in the season question: instead of one release list per season, the bot grabs for each season the season pack with the most points (custom format score) among the releases that match the quality profile. On a tie, Sonarr's own order decides. A season without a matching pack is monitored, so Sonarr downloads it later. Reply `!request A`, or just `A` to the season question.
+- **`!release` with a season pack name loads the single episodes of the same release** when the pack itself isn't at the indexers. Example: `!release Show.S01.GERMAN.DL.1080p.BluRay.x264-TV4A` grabs `Show.S01E01.GERMAN.DL.1080p.BluRay.x264-TV4A`, `Show.S01E02…` and so on. The episode name must be the pack name with `S01` turned into `S01E05`; an episode title after the number, double episodes (`S01E04E05`) and a short indexer suffix (`-xpost`) are fine. Other groups and other qualities are ignored. Only releases that match the quality profile are grabbed, one per episode. The reply says which episodes were grabbed, which don't match the profile and which the indexers don't have. The season is then monitored without a new search, like after a pack. If the pack exists, it is grabbed as before.
+  - If episodes that are already out are still missing afterwards (not at the indexers from that group, not matching the profile, or the grab failed), the bot asks whether to download them from other releases: `0` no, `1` manually (one release list per episode, one after another), `2` automatically (per episode the release with the most points among those that match the profile). An episode without a matching release is left to Sonarr, which downloads it once one shows up. Episodes that aren't out yet are only mentioned; Sonarr downloads them when they air.
+
 ## 0.11.1
 
 ### Fixed
